@@ -131,15 +131,18 @@ backend:
 
   - task: "Clock-in/Clock-out time entries"
     implemented: true
-    working: true
+    working: false
     file: "server.py"
-    stuck_count: 0
+    stuck_count: 1
     priority: "high"
     needs_retesting: false
     status_history:
       - working: true
         agent: "main"
         comment: "Tested with curl - clock-in creates entry, clock-out updates with hours_worked"
+      - working: false
+        agent: "testing"
+        comment: "CRITICAL ISSUE: Hours calculation failing for short durations. Clock-in/clock-out works but calculates 0.0 hours even for 5+ second sessions. Manual time entries work correctly with 8-hour calculations. Double clock-in prevention works correctly. Root cause: Precision issue in hours_worked calculation for short time periods - rounds to 0.0 instead of showing fractional hours."
 
   - task: "Schedule management (calendar)"
     implemented: true
