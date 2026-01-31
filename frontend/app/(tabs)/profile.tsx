@@ -11,6 +11,7 @@ import {
   TextInput,
   ActivityIndicator,
   RefreshControl,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,14 +19,17 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/services/api';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 
 interface TimeEntry {
   id: string;
+  user_id: string;
+  user_name: string;
   clock_in: string;
   clock_out: string | null;
   work_location: string;
   hours_worked: number | null;
+  notes?: string;
 }
 
 interface Material {
@@ -45,14 +49,23 @@ interface WorkPhoto {
   created_at: string;
 }
 
+interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  position: string | null;
+}
+
 const UNIT_OPTIONS = ['pieces', 'liters', 'kg', 'meters', 'rolls', 'bags', 'boxes'];
 
 export default function ProfileScreen() {
-  const { user, logout, refreshUser, updateUser, isAdmin } = useAuth();
+  const { user, logout, updateUser, isAdmin } = useAuth();
   const router = useRouter();
   const [activeEntry, setActiveEntry] = useState<TimeEntry | null>(null);
+  const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [photos, setPhotos] = useState<WorkPhoto[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<'time' | 'materials' | 'photos'>('time');
@@ -82,16 +95,54 @@ export default function ProfileScreen() {
   });
   const [savingPhoto, setSavingPhoto] = useState(false);
 
+  // Edit time entry modal (Admin only)
+  const [editEntryModalVisible, setEditEntryModalVisible] = useState(false);
+  const [selectedEntry, setSelectedEntry] = useState<TimeEntry | null>(null);
+  const [editForm, setEditForm] = useState({
+    clock_in_date: '',
+    clock_in_time: '',
+    clock_out_date: '',
+    clock_out_time: '',
+    work_location: '',
+    notes: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Manual entry modal (Admin only)
+  const [manualEntryModalVisible, setManualEntryModalVisible] = useState(false);
+  const [manualForm, setManualForm] = useState({
+    user_id: '',
+    clock_in_date: '',
+    clock_in_time: '',
+    clock_out_date: '',
+    clock_out_time: '',
+    work_location: '',
+    notes: '',
+  });
+  const [savingManual, setSavingManual] = useState(false);
+
   const fetchData = async () => {
     try {
-      const [activeRes, materialsRes, photosRes] = await Promise.all([
+      const promises: Promise<any>[] = [
         api.get('/time-entries/my-active'),
+        api.get('/time-entries'),
         api.get('/materials'),
         api.get('/photos'),
-      ]);
-      setActiveEntry(activeRes.data);
-      setMaterials(materialsRes.data);
-      setPhotos(photosRes.data);
+      ];
+      
+      if (isAdmin) {
+        promises.push(api.get('/team'));
+      }
+      
+      const results = await Promise.all(promises);
+      setActiveEntry(results[0].data);
+      setTimeEntries(results[1].data);
+      setMaterials(results[2].data);
+      setPhotos(results[3].data);
+      
+      if (isAdmin && results[4]) {
+        setTeamMembers(results[4].data);
+      }
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
@@ -142,6 +193,7 @@ export default function ProfileScreen() {
       setActiveEntry(response.data);
       setClockInModalVisible(false);
       setWorkLocation('');
+      fetchData();
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to clock in');
     } finally {
@@ -263,16 +315,138 @@ export default function ProfileScreen() {
     ]);
   };
 
+  // Open edit modal for an entry (Admin only)
+  const openEditModal = (entry: TimeEntry) => {
+    const clockIn = parseISO(entry.clock_in);
+    const clockOut = entry.clock_out ? parseISO(entry.clock_out) : null;
+    
+    setSelectedEntry(entry);
+    setEditForm({
+      clock_in_date: format(clockIn, 'yyyy-MM-dd'),
+      clock_in_time: format(clockIn, 'HH:mm'),
+      clock_out_date: clockOut ? format(clockOut, 'yyyy-MM-dd') : format(clockIn, 'yyyy-MM-dd'),
+      clock_out_time: clockOut ? format(clockOut, 'HH:mm') : '',
+      work_location: entry.work_location,
+      notes: entry.notes || '',
+    });
+    setEditEntryModalVisible(true);
+  };
+
+  // Save edited entry
+  const handleSaveEdit = async () => {
+    if (!selectedEntry || !editForm.clock_in_date || !editForm.clock_in_time) {
+      Alert.alert('Error', 'Please fill in clock-in date and time');
+      return;
+    }
+    
+    setSavingEdit(true);
+    try {
+      const clockIn = `${editForm.clock_in_date}T${editForm.clock_in_time}:00`;
+      const clockOut = editForm.clock_out_time 
+        ? `${editForm.clock_out_date}T${editForm.clock_out_time}:00`
+        : null;
+      
+      await api.put(`/time-entries/${selectedEntry.id}`, {
+        clock_in: clockIn,
+        clock_out: clockOut,
+        work_location: editForm.work_location,
+        notes: editForm.notes || null,
+      });
+      
+      setEditEntryModalVisible(false);
+      fetchData();
+      Alert.alert('Success', 'Time entry updated');
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to update entry');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  // Delete time entry (Admin only)
+  const handleDeleteEntry = (entry: TimeEntry) => {
+    Alert.alert('Delete Time Entry', 'Are you sure you want to delete this entry?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/time-entries/${entry.id}`);
+            fetchData();
+          } catch (error: any) {
+            Alert.alert('Error', error.response?.data?.detail || 'Failed to delete');
+          }
+        },
+      },
+    ]);
+  };
+
+  // Open manual entry modal
+  const openManualEntryModal = () => {
+    const today = format(new Date(), 'yyyy-MM-dd');
+    setManualForm({
+      user_id: user?.id || '',
+      clock_in_date: today,
+      clock_in_time: '08:00',
+      clock_out_date: today,
+      clock_out_time: '17:00',
+      work_location: '',
+      notes: '',
+    });
+    setManualEntryModalVisible(true);
+  };
+
+  // Save manual entry
+  const handleSaveManualEntry = async () => {
+    if (!manualForm.user_id || !manualForm.clock_in_date || !manualForm.clock_in_time || 
+        !manualForm.clock_out_date || !manualForm.clock_out_time || !manualForm.work_location.trim()) {
+      Alert.alert('Error', 'Please fill in all required fields');
+      return;
+    }
+    
+    setSavingManual(true);
+    try {
+      const clockIn = `${manualForm.clock_in_date}T${manualForm.clock_in_time}:00`;
+      const clockOut = `${manualForm.clock_out_date}T${manualForm.clock_out_time}:00`;
+      
+      await api.post('/time-entries/manual', {
+        user_id: manualForm.user_id,
+        clock_in: clockIn,
+        clock_out: clockOut,
+        work_location: manualForm.work_location,
+        notes: manualForm.notes || null,
+      });
+      
+      setManualEntryModalVisible(false);
+      fetchData();
+      Alert.alert('Success', 'Manual entry created');
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to create entry');
+    } finally {
+      setSavingManual(false);
+    }
+  };
+
   const handleLogout = async () => {
-    // Direct logout without confirmation for reliability
     try {
       await logout();
       router.replace('/auth/login');
     } catch (error) {
       console.error('Logout error:', error);
-      // Force navigation even if logout fails
       router.replace('/auth/login');
     }
+  };
+
+  const formatTimeEntry = (entry: TimeEntry) => {
+    const clockIn = parseISO(entry.clock_in);
+    const clockOut = entry.clock_out ? parseISO(entry.clock_out) : null;
+    return {
+      date: format(clockIn, 'MMM d, yyyy'),
+      clockIn: format(clockIn, 'HH:mm'),
+      clockOut: clockOut ? format(clockOut, 'HH:mm') : 'Active',
+      hours: entry.hours_worked ? `${entry.hours_worked.toFixed(1)}h` : '-',
+    };
   };
 
   return (
@@ -329,7 +503,7 @@ export default function ProfileScreen() {
                 {' '}{activeEntry.work_location}
               </Text>
               <Text style={styles.clockTime}>
-                Since {format(new Date(activeEntry.clock_in), 'HH:mm')}
+                Since {format(parseISO(activeEntry.clock_in), 'HH:mm')}
               </Text>
               <TouchableOpacity style={styles.clockOutButton} onPress={handleClockOut}>
                 <Ionicons name="stop-circle" size={20} color="#fff" />
@@ -356,6 +530,13 @@ export default function ProfileScreen() {
         {/* Tabs */}
         <View style={styles.tabBar}>
           <TouchableOpacity
+            style={[styles.tab, activeTab === 'time' && styles.tabActive]}
+            onPress={() => setActiveTab('time')}
+          >
+            <Ionicons name="time-outline" size={18} color={activeTab === 'time' ? '#3b82f6' : '#64748b'} />
+            <Text style={[styles.tabText, activeTab === 'time' && styles.tabTextActive]}>Time</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={[styles.tab, activeTab === 'materials' && styles.tabActive]}
             onPress={() => setActiveTab('materials')}
           >
@@ -367,13 +548,73 @@ export default function ProfileScreen() {
             onPress={() => setActiveTab('photos')}
           >
             <Ionicons name="images-outline" size={18} color={activeTab === 'photos' ? '#3b82f6' : '#64748b'} />
-            <Text style={[styles.tabText, activeTab === 'photos' && styles.tabTextActive]}>Work Photos</Text>
+            <Text style={[styles.tabText, activeTab === 'photos' && styles.tabTextActive]}>Photos</Text>
           </TouchableOpacity>
         </View>
 
         {/* Content */}
         <View style={styles.content}>
-          {activeTab === 'materials' ? (
+          {activeTab === 'time' ? (
+            <>
+              {/* Admin: Add Manual Entry Button */}
+              {isAdmin && (
+                <TouchableOpacity style={styles.addButton} onPress={openManualEntryModal}>
+                  <Ionicons name="add" size={20} color="#fff" />
+                  <Text style={styles.addButtonText}>Add Manual Entry</Text>
+                </TouchableOpacity>
+              )}
+              
+              {/* Time Entries List */}
+              {timeEntries.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Ionicons name="time-outline" size={32} color="#64748b" />
+                  <Text style={styles.emptyText}>No time entries yet</Text>
+                  <Text style={styles.emptySubtext}>Clock in to start tracking your work hours</Text>
+                </View>
+              ) : (
+                timeEntries.slice(0, 15).map((entry) => {
+                  const formatted = formatTimeEntry(entry);
+                  return (
+                    <TouchableOpacity 
+                      key={entry.id} 
+                      style={styles.timeCard}
+                      onPress={() => isAdmin && openEditModal(entry)}
+                      disabled={!isAdmin}
+                    >
+                      <View style={styles.timeIcon}>
+                        <Ionicons 
+                          name={entry.clock_out ? "checkmark-circle" : "time"} 
+                          size={20} 
+                          color={entry.clock_out ? "#22c55e" : "#f59e0b"} 
+                        />
+                      </View>
+                      <View style={styles.timeInfo}>
+                        <Text style={styles.timeDate}>{formatted.date}</Text>
+                        <Text style={styles.timeDetails}>
+                          {formatted.clockIn} - {formatted.clockOut}
+                          {entry.work_location && ` • ${entry.work_location}`}
+                        </Text>
+                        {isAdmin && entry.user_name !== user?.name && (
+                          <Text style={styles.timeUser}>{entry.user_name}</Text>
+                        )}
+                      </View>
+                      <Text style={[styles.timeHours, !entry.clock_out && styles.timeActive]}>
+                        {formatted.hours}
+                      </Text>
+                      {isAdmin && (
+                        <TouchableOpacity 
+                          style={styles.deleteBtn}
+                          onPress={() => handleDeleteEntry(entry)}
+                        >
+                          <Ionicons name="trash-outline" size={16} color="#ef4444" />
+                        </TouchableOpacity>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </>
+          ) : activeTab === 'materials' ? (
             <>
               <TouchableOpacity style={styles.addButton} onPress={() => setMaterialModalVisible(true)}>
                 <Ionicons name="add" size={20} color="#fff" />
@@ -393,7 +634,7 @@ export default function ProfileScreen() {
                     <View style={styles.materialInfo}>
                       <Text style={styles.materialName}>{m.material_name}</Text>
                       <Text style={styles.materialDetails}>
-                        {format(new Date(m.date_used), 'MMM d')}
+                        {format(parseISO(m.date_used), 'MMM d')}
                         {m.project_location && ` • ${m.project_location}`}
                       </Text>
                     </View>
@@ -584,6 +825,188 @@ export default function ProfileScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Edit Time Entry Modal (Admin Only) */}
+      <Modal visible={editEntryModalVisible} animationType="slide" transparent>
+        <View style={styles.modalContainer}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Edit Time Entry</Text>
+              <TouchableOpacity onPress={() => setEditEntryModalVisible(false)}>
+                <Ionicons name="close" size={24} color="#f8fafc" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalForm}>
+              {selectedEntry && (
+                <View style={styles.editUserInfo}>
+                  <Ionicons name="person-circle" size={20} color="#3b82f6" />
+                  <Text style={styles.editUserName}>{selectedEntry.user_name}</Text>
+                </View>
+              )}
+              
+              <Text style={styles.inputLabel}>Clock In Date *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#64748b"
+                value={editForm.clock_in_date}
+                onChangeText={(t) => setEditForm({ ...editForm, clock_in_date: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Clock In Time *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="HH:MM"
+                placeholderTextColor="#64748b"
+                value={editForm.clock_in_time}
+                onChangeText={(t) => setEditForm({ ...editForm, clock_in_time: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Clock Out Date</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#64748b"
+                value={editForm.clock_out_date}
+                onChangeText={(t) => setEditForm({ ...editForm, clock_out_date: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Clock Out Time</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="HH:MM (leave empty if still working)"
+                placeholderTextColor="#64748b"
+                value={editForm.clock_out_time}
+                onChangeText={(t) => setEditForm({ ...editForm, clock_out_time: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Work Location *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Where was the work done?"
+                placeholderTextColor="#64748b"
+                value={editForm.work_location}
+                onChangeText={(t) => setEditForm({ ...editForm, work_location: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Notes</Text>
+              <TextInput
+                style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
+                placeholder="Additional notes..."
+                placeholderTextColor="#64748b"
+                value={editForm.notes}
+                onChangeText={(t) => setEditForm({ ...editForm, notes: t })}
+                multiline
+              />
+            </ScrollView>
+            <TouchableOpacity
+              style={[styles.saveButton, savingEdit && styles.saveButtonDisabled]}
+              onPress={handleSaveEdit}
+              disabled={savingEdit}
+            >
+              {savingEdit ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveButtonText}>Save Changes</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Manual Entry Modal (Admin Only) */}
+      <Modal visible={manualEntryModalVisible} animationType="slide" transparent>
+        <View style={styles.modalContainer}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add Manual Entry</Text>
+              <TouchableOpacity onPress={() => setManualEntryModalVisible(false)}>
+                <Ionicons name="close" size={24} color="#f8fafc" />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalForm}>
+              <Text style={styles.inputLabel}>Employee *</Text>
+              <View style={styles.pickerContainer}>
+                {teamMembers.map((member) => (
+                  <TouchableOpacity
+                    key={member.id}
+                    style={[
+                      styles.pickerOption,
+                      manualForm.user_id === member.id && styles.pickerOptionActive
+                    ]}
+                    onPress={() => setManualForm({ ...manualForm, user_id: member.id })}
+                  >
+                    <Text style={[
+                      styles.pickerOptionText,
+                      manualForm.user_id === member.id && styles.pickerOptionTextActive
+                    ]}>
+                      {member.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              
+              <Text style={styles.inputLabel}>Clock In Date *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#64748b"
+                value={manualForm.clock_in_date}
+                onChangeText={(t) => setManualForm({ ...manualForm, clock_in_date: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Clock In Time *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="HH:MM"
+                placeholderTextColor="#64748b"
+                value={manualForm.clock_in_time}
+                onChangeText={(t) => setManualForm({ ...manualForm, clock_in_time: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Clock Out Date *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor="#64748b"
+                value={manualForm.clock_out_date}
+                onChangeText={(t) => setManualForm({ ...manualForm, clock_out_date: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Clock Out Time *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="HH:MM"
+                placeholderTextColor="#64748b"
+                value={manualForm.clock_out_time}
+                onChangeText={(t) => setManualForm({ ...manualForm, clock_out_time: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Work Location *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Where was the work done?"
+                placeholderTextColor="#64748b"
+                value={manualForm.work_location}
+                onChangeText={(t) => setManualForm({ ...manualForm, work_location: t })}
+              />
+              
+              <Text style={styles.inputLabel}>Notes</Text>
+              <TextInput
+                style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
+                placeholder="Additional notes..."
+                placeholderTextColor="#64748b"
+                value={manualForm.notes}
+                onChangeText={(t) => setManualForm({ ...manualForm, notes: t })}
+                multiline
+              />
+            </ScrollView>
+            <TouchableOpacity
+              style={[styles.saveButton, savingManual && styles.saveButtonDisabled]}
+              onPress={handleSaveManualEntry}
+              disabled={savingManual}
+            >
+              {savingManual ? <ActivityIndicator color="#fff" /> : <Text style={styles.saveButtonText}>Create Entry</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -592,7 +1015,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0f172a' },
   header: { paddingHorizontal: 20, paddingVertical: 16 },
   title: { fontSize: 28, fontWeight: 'bold', color: '#f8fafc' },
-  profileCard: { backgroundColor: '#1e293b', margin: 20, borderRadius: 16, padding: 20, alignItems: 'center' },
+  profileCard: { backgroundColor: '#1e293b', margin: 20, marginTop: 0, borderRadius: 16, padding: 20, alignItems: 'center' },
   avatarContainer: { position: 'relative' },
   avatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: '#3b82f6', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   avatarText: { color: '#fff', fontSize: 32, fontWeight: 'bold' },
@@ -613,16 +1036,26 @@ const styles = StyleSheet.create({
   clockInButton: { backgroundColor: '#22c55e', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8, marginTop: 8 },
   clockOutButton: { backgroundColor: '#ef4444', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
   clockButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  tabBar: { flexDirection: 'row', paddingHorizontal: 20, marginBottom: 16, gap: 12 },
+  tabBar: { flexDirection: 'row', paddingHorizontal: 20, marginBottom: 16, gap: 8 },
   tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, backgroundColor: '#1e293b', borderRadius: 12, gap: 6 },
   tabActive: { backgroundColor: '#1e3a5f' },
-  tabText: { color: '#64748b', fontSize: 14, fontWeight: '500' },
+  tabText: { color: '#64748b', fontSize: 13, fontWeight: '500' },
   tabTextActive: { color: '#3b82f6' },
   content: { paddingHorizontal: 20 },
   addButton: { backgroundColor: '#3b82f6', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8, marginBottom: 16 },
   addButtonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
   emptyCard: { backgroundColor: '#1e293b', borderRadius: 12, padding: 32, alignItems: 'center', gap: 8 },
-  emptyText: { color: '#64748b', fontSize: 14 },
+  emptyText: { color: '#94a3b8', fontSize: 15, fontWeight: '500' },
+  emptySubtext: { color: '#64748b', fontSize: 13, textAlign: 'center' },
+  timeCard: { backgroundColor: '#1e293b', borderRadius: 12, padding: 14, marginBottom: 8, flexDirection: 'row', alignItems: 'center' },
+  timeIcon: { width: 40, height: 40, borderRadius: 10, backgroundColor: '#0f172a', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  timeInfo: { flex: 1 },
+  timeDate: { color: '#f8fafc', fontSize: 14, fontWeight: '500' },
+  timeDetails: { color: '#64748b', fontSize: 12, marginTop: 2 },
+  timeUser: { color: '#3b82f6', fontSize: 11, marginTop: 2 },
+  timeHours: { color: '#22c55e', fontSize: 15, fontWeight: '600', marginRight: 8 },
+  timeActive: { color: '#f59e0b' },
+  deleteBtn: { padding: 8 },
   materialCard: { backgroundColor: '#1e293b', borderRadius: 12, padding: 14, marginBottom: 8, flexDirection: 'row', alignItems: 'center' },
   materialIcon: { width: 40, height: 40, borderRadius: 10, backgroundColor: '#422006', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
   materialInfo: { flex: 1 },
@@ -653,4 +1086,11 @@ const styles = StyleSheet.create({
   saveButton: { backgroundColor: '#3b82f6', margin: 20, padding: 16, borderRadius: 12, alignItems: 'center' },
   saveButtonDisabled: { opacity: 0.7 },
   saveButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  editUserInfo: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 16, padding: 12, backgroundColor: '#0f172a', borderRadius: 8 },
+  editUserName: { color: '#f8fafc', fontSize: 15, fontWeight: '500' },
+  pickerContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  pickerOption: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: '#0f172a', borderWidth: 1, borderColor: '#334155' },
+  pickerOptionActive: { backgroundColor: '#3b82f6', borderColor: '#3b82f6' },
+  pickerOptionText: { color: '#94a3b8', fontSize: 14 },
+  pickerOptionTextActive: { color: '#fff', fontWeight: '500' },
 });
