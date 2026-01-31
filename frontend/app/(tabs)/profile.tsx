@@ -270,8 +270,17 @@ export default function ProfileScreen() {
         text: 'Logout',
         style: 'destructive',
         onPress: async () => {
-          await logout();
-          router.replace('/auth/login');
+          try {
+            await logout();
+            // Use setTimeout to ensure state is cleared before navigation
+            setTimeout(() => {
+              router.replace('/auth/login');
+            }, 100);
+          } catch (error) {
+            console.error('Logout error:', error);
+            // Force navigation even if logout fails
+            router.replace('/auth/login');
+          }
         },
       },
     ]);
