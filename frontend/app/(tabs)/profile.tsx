@@ -263,36 +263,15 @@ export default function ProfileScreen() {
     ]);
   };
 
-  const handleLogout = () => {
-    // Using confirm for web compatibility, Alert for native
-    const doLogout = async () => {
-      try {
-        await logout();
-        // Use setTimeout to ensure state is cleared before navigation
-        setTimeout(() => {
-          router.replace('/auth/login');
-        }, 100);
-      } catch (error) {
-        console.error('Logout error:', error);
-        // Force navigation even if logout fails
-        router.replace('/auth/login');
-      }
-    };
-
-    // Check if we're on web where Alert might not show confirmation properly
-    if (typeof window !== 'undefined' && window.confirm) {
-      if (window.confirm('Are you sure you want to logout?')) {
-        doLogout();
-      }
-    } else {
-      Alert.alert('Logout', 'Are you sure you want to logout?', [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: doLogout,
-        },
-      ]);
+  const handleLogout = async () => {
+    // Direct logout without confirmation for reliability
+    try {
+      await logout();
+      router.replace('/auth/login');
+    } catch (error) {
+      console.error('Logout error:', error);
+      // Force navigation even if logout fails
+      router.replace('/auth/login');
     }
   };
 
