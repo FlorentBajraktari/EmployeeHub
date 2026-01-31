@@ -42,7 +42,8 @@ export default function RegisterScreen() {
     setLoading(true);
     try {
       await register(email, password, name);
-      router.replace('/(tabs)');
+      // Will be redirected to create company
+      router.replace('/');
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Registration failed');
     } finally {
@@ -62,8 +63,8 @@ export default function RegisterScreen() {
           </TouchableOpacity>
 
           <View style={styles.header}>
-            <Text style={styles.title}>Create Account</Text>
-            <Text style={styles.subtitle}>Register as a manager</Text>
+            <Text style={styles.title}>Create Admin Account</Text>
+            <Text style={styles.subtitle}>Register to create your company</Text>
           </View>
 
           <View style={styles.form}>
@@ -130,7 +131,7 @@ export default function RegisterScreen() {
               {loading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.buttonText}>Register</Text>
+                <Text style={styles.buttonText}>Create Account</Text>
               )}
             </TouchableOpacity>
 

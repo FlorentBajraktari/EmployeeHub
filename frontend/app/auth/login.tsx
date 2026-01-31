@@ -32,7 +32,8 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       await login(email, password);
-      router.replace('/(tabs)');
+      // Navigation handled by index.tsx based on user state
+      router.replace('/');
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Login failed');
     } finally {
@@ -51,8 +52,8 @@ export default function LoginScreen() {
             <View style={styles.logoContainer}>
               <Ionicons name="business" size={48} color="#3b82f6" />
             </View>
-            <Text style={styles.title}>MGB Maler</Text>
-            <Text style={styles.subtitle}>Employee Management</Text>
+            <Text style={styles.title}>WorkTrack</Text>
+            <Text style={styles.subtitle}>Multi-Company Employee Management</Text>
           </View>
 
           <View style={styles.form}>
@@ -105,8 +106,22 @@ export default function LoginScreen() {
               onPress={() => router.push('/auth/register')}
             >
               <Text style={styles.linkText}>
-                Don't have an account? <Text style={styles.linkTextBold}>Register</Text>
+                New admin? <Text style={styles.linkTextBold}>Create Account</Text>
               </Text>
+            </TouchableOpacity>
+
+            <View style={styles.divider}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>OR</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <TouchableOpacity
+              style={styles.inviteButton}
+              onPress={() => router.push('/auth/join')}
+            >
+              <Ionicons name="mail-open-outline" size={20} color="#3b82f6" />
+              <Text style={styles.inviteButtonText}>Join with Invitation Code</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -148,8 +163,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: 14,
     color: '#64748b',
+    textAlign: 'center',
   },
   form: {
     gap: 16,
@@ -199,5 +215,35 @@ const styles = StyleSheet.create({
   linkTextBold: {
     color: '#3b82f6',
     fontWeight: '600',
+  },
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 24,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#334155',
+  },
+  dividerText: {
+    color: '#64748b',
+    paddingHorizontal: 16,
+    fontSize: 13,
+  },
+  inviteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 56,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#3b82f6',
+    gap: 8,
+  },
+  inviteButtonText: {
+    color: '#3b82f6',
+    fontSize: 16,
+    fontWeight: '500',
   },
 });

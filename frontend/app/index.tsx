@@ -4,18 +4,23 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 
 export default function Index() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, hasCompany } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
     if (!isLoading) {
       if (user) {
-        router.replace('/(tabs)');
+        if (hasCompany) {
+          router.replace('/(tabs)');
+        } else {
+          // Admin without company - go to create company
+          router.replace('/setup/create-company');
+        }
       } else {
         router.replace('/auth/login');
       }
     }
-  }, [isLoading, user]);
+  }, [isLoading, user, hasCompany]);
 
   return (
     <View style={styles.container}>
