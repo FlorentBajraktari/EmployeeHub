@@ -1,9 +1,14 @@
 import axios from 'axios';
 
-const BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:8001';
+// Use environment variable for backend URL - required for deployment
+const BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+if (!BACKEND_URL) {
+  console.warn('EXPO_PUBLIC_BACKEND_URL not set, using relative URL');
+}
 
 export const api = axios.create({
-  baseURL: `${BACKEND_URL}/api`,
+  baseURL: BACKEND_URL ? `${BACKEND_URL}/api` : '/api',
   timeout: 10000,
   headers: {
     'Content-Type': 'application/json',
