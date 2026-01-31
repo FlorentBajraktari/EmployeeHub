@@ -925,6 +925,128 @@ async def get_my_active_entry(current_user=Depends(get_current_user)):
         hours_worked=entry.get("hours_worked")
     )
 
+# Manual time entry models for admin editing
+class ManualTimeEntryCreate(BaseModel):
+    user_id: str
+    clock_in: str  # ISO format datetime string
+    clock_out: str  # ISO format datetime string
+    work_location: str
+    notes: Optional[str] = None
+
+class ManualTimeEntryUpdate(BaseModel):
+    clock_in: Optional[str] = None  # ISO format datetime string
+    clock_out: Optional[str] = None  # ISO format datetime string
+    work_location: Optional[str] = None
+    notes: Optional[str] = None
+
+@api_router.post("/time-entries/manual", response_model=TimeEntryResponse)
+async def create_manual_time_entry(entry: ManualTimeEntryCreate, current_user=Depends(get_current_user)):
+    """Create a manual time entry (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can create manual entries")
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Not part of a company")
+    
+    # Verify user belongs to same company
+    user = await db.users.find_one({"_id": ObjectId(entry.user_id)})
+    if not user or user.get("company_id") != current_user["company_id"]:
+        raise HTTPException(status_code=404, detail="User not found in your company")
+    
+    clock_in_time = datetime.fromisoformat(entry.clock_in.replace('Z', '+00:00'))
+    clock_out_time = datetime.fromisoformat(entry.clock_out.replace('Z', '+00:00'))
+    hours_worked = (clock_out_time - clock_in_time).total_seconds() / 3600
+    
+    entry_dict = {
+        "user_id": entry.user_id,
+        "user_name": user["name"],
+        "company_id": current_user["company_id"],
+        "clock_in": clock_in_time,
+        "clock_out": clock_out_time,
+        "work_location": entry.work_location,
+        "notes": entry.notes,
+        "hours_worked": round(hours_worked, 2),
+        "manual_entry": True,
+        "created_by": str(current_user["_id"])
+    }
+    result = await db.time_entries.insert_one(entry_dict)
+    
+    return TimeEntryResponse(
+        id=str(result.inserted_id),
+        user_id=entry_dict["user_id"],
+        user_name=entry_dict["user_name"],
+        company_id=entry_dict["company_id"],
+        clock_in=entry_dict["clock_in"],
+        clock_out=entry_dict["clock_out"],
+        work_location=entry_dict["work_location"],
+        notes=entry_dict.get("notes"),
+        hours_worked=entry_dict["hours_worked"]
+    )
+
+@api_router.put("/time-entries/{entry_id}", response_model=TimeEntryResponse)
+async def update_time_entry(entry_id: str, entry: ManualTimeEntryUpdate, current_user=Depends(get_current_user)):
+    """Update a time entry (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can edit time entries")
+    
+    existing = await db.time_entries.find_one({
+        "_id": ObjectId(entry_id),
+        "company_id": current_user.get("company_id")
+    })
+    if not existing:
+        raise HTTPException(status_code=404, detail="Time entry not found")
+    
+    update_dict = {}
+    clock_in_time = existing["clock_in"]
+    clock_out_time = existing.get("clock_out")
+    
+    if entry.clock_in:
+        clock_in_time = datetime.fromisoformat(entry.clock_in.replace('Z', '+00:00'))
+        update_dict["clock_in"] = clock_in_time
+    if entry.clock_out:
+        clock_out_time = datetime.fromisoformat(entry.clock_out.replace('Z', '+00:00'))
+        update_dict["clock_out"] = clock_out_time
+    if entry.work_location is not None:
+        update_dict["work_location"] = entry.work_location
+    if entry.notes is not None:
+        update_dict["notes"] = entry.notes
+    
+    # Recalculate hours if both times are set
+    if clock_in_time and clock_out_time:
+        hours_worked = (clock_out_time - clock_in_time).total_seconds() / 3600
+        update_dict["hours_worked"] = round(hours_worked, 2)
+    
+    if update_dict:
+        update_dict["edited_by"] = str(current_user["_id"])
+        update_dict["edited_at"] = datetime.utcnow()
+        await db.time_entries.update_one({"_id": ObjectId(entry_id)}, {"$set": update_dict})
+    
+    updated = await db.time_entries.find_one({"_id": ObjectId(entry_id)})
+    return TimeEntryResponse(
+        id=str(updated["_id"]),
+        user_id=updated["user_id"],
+        user_name=updated["user_name"],
+        company_id=updated["company_id"],
+        clock_in=updated["clock_in"],
+        clock_out=updated.get("clock_out"),
+        work_location=updated["work_location"],
+        notes=updated.get("notes"),
+        hours_worked=updated.get("hours_worked")
+    )
+
+@api_router.delete("/time-entries/{entry_id}")
+async def delete_time_entry(entry_id: str, current_user=Depends(get_current_user)):
+    """Delete a time entry (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can delete time entries")
+    
+    result = await db.time_entries.delete_one({
+        "_id": ObjectId(entry_id),
+        "company_id": current_user.get("company_id")
+    })
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Time entry not found")
+    return {"message": "Time entry deleted"}
+
 # ==================== SCHEDULE ENDPOINTS ====================
 
 @api_router.post("/schedules", response_model=ScheduleResponse)
