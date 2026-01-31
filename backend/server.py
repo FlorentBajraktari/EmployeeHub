@@ -24,8 +24,11 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ.get('DB_NAME', 'mgb_maler_multicompany_db')]
 
-# JWT Configuration
-SECRET_KEY = os.environ.get('JWT_SECRET', 'multi-company-secret-key-2024')
+# JWT Configuration - JWT_SECRET is required for security
+JWT_SECRET = os.environ.get('JWT_SECRET')
+if not JWT_SECRET:
+    raise ValueError("JWT_SECRET environment variable must be set")
+SECRET_KEY = JWT_SECRET
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 
