@@ -13,44 +13,57 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
+  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/services/api';
+import { useAuth } from '../../src/context/AuthContext';
 
-interface Employee {
+interface TeamMember {
   id: string;
   name: string;
   email: string | null;
   phone: string | null;
-  position: string;
-  hourly_rate: number;
-  is_active: boolean;
+  position: string | null;
+  profile_photo: string | null;
+  role: string;
+  assigned_car_info: string | null;
 }
 
-export default function EmployeesScreen() {
-  const [employees, setEmployees] = useState<Employee[]>([]);
+interface Invitation {
+  id: string;
+  email: string;
+  name: string;
+  position: string;
+  invite_code: string;
+  status: string;
+}
+
+export default function TeamScreen() {
+  const { isAdmin, user } = useAuth();
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    position: 'Maler',
-    hourly_rate: '0',
-  });
+  const [inviteModalVisible, setInviteModalVisible] = useState(false);
+  const [inviteForm, setInviteForm] = useState({ email: '', name: '', position: 'Employee' });
   const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState<'team' | 'invitations'>('team');
   const router = useRouter();
 
-  const fetchEmployees = async () => {
+  const fetchData = async () => {
     try {
-      const response = await api.get('/employees');
-      setEmployees(response.data);
+      const [teamRes, invRes] = await Promise.all([
+        api.get('/team'),
+        isAdmin ? api.get('/invitations') : Promise.resolve({ data: [] }),
+      ]);
+      setTeam(teamRes.data);
+      setInvitations(invRes.data);
     } catch (error) {
-      console.error('Error fetching employees:', error);
+      console.error('Error fetching team:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -59,117 +72,150 @@ export default function EmployeesScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      fetchEmployees();
+      fetchData();
     }, [])
   );
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchEmployees();
+    fetchData();
   };
 
-  const openAddModal = () => {
-    setEditingEmployee(null);
-    setFormData({ name: '', email: '', phone: '', position: 'Maler', hourly_rate: '0' });
-    setModalVisible(true);
-  };
-
-  const openEditModal = (employee: Employee) => {
-    setEditingEmployee(employee);
-    setFormData({
-      name: employee.name,
-      email: employee.email || '',
-      phone: employee.phone || '',
-      position: employee.position,
-      hourly_rate: employee.hourly_rate.toString(),
-    });
-    setModalVisible(true);
-  };
-
-  const handleSave = async () => {
-    if (!formData.name.trim()) {
-      Alert.alert('Error', 'Name is required');
+  const handleInvite = async () => {
+    if (!inviteForm.email || !inviteForm.name) {
+      Alert.alert('Error', 'Please fill in email and name');
       return;
     }
     setSaving(true);
     try {
-      const payload = {
-        name: formData.name,
-        email: formData.email || null,
-        phone: formData.phone || null,
-        position: formData.position,
-        hourly_rate: parseFloat(formData.hourly_rate) || 0,
-      };
-      if (editingEmployee) {
-        await api.put(`/employees/${editingEmployee.id}`, payload);
-      } else {
-        await api.post('/employees', payload);
-      }
-      setModalVisible(false);
-      fetchEmployees();
+      const response = await api.post('/invitations', inviteForm);
+      setInviteModalVisible(false);
+      setInviteForm({ email: '', name: '', position: 'Employee' });
+      fetchData();
+      
+      // Show invite code
+      Alert.alert(
+        'Invitation Sent',
+        `Share this code with ${inviteForm.name}:\n\n${response.data.invite_code}`,
+        [
+          { text: 'Copy Code', onPress: () => Share.share({ message: response.data.invite_code }) },
+          { text: 'OK' },
+        ]
+      );
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to save employee');
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to send invitation');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDelete = (employee: Employee) => {
-    Alert.alert(
-      'Delete Employee',
-      `Are you sure you want to delete ${employee.name}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await api.delete(`/employees/${employee.id}`);
-              fetchEmployees();
-            } catch (error) {
-              Alert.alert('Error', 'Failed to delete employee');
-            }
-          },
-        },
-      ]
-    );
+  const handleCopyCode = (code: string) => {
+    Share.share({ message: `Join our company using this code: ${code}` });
   };
 
-  const renderEmployee = ({ item }: { item: Employee }) => (
+  const handleDeleteInvitation = (id: string) => {
+    Alert.alert('Delete Invitation', 'Are you sure?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/invitations/${id}`);
+            fetchData();
+          } catch (error) {
+            Alert.alert('Error', 'Failed to delete invitation');
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleRemoveMember = (member: TeamMember) => {
+    if (member.id === user?.id) return;
+    Alert.alert('Remove Member', `Remove ${member.name} from the team?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/team/${member.id}`);
+            fetchData();
+          } catch (error) {
+            Alert.alert('Error', 'Failed to remove member');
+          }
+        },
+      },
+    ]);
+  };
+
+  const renderTeamMember = ({ item }: { item: TeamMember }) => (
     <TouchableOpacity
-      style={styles.employeeCard}
-      onPress={() => router.push(`/employee/${item.id}`)}
+      style={styles.memberCard}
+      onPress={() => router.push(`/member/${item.id}`)}
     >
-      <View style={styles.employeeInfo}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{item.name.charAt(0).toUpperCase()}</Text>
-        </View>
-        <View style={styles.employeeDetails}>
-          <Text style={styles.employeeName}>{item.name}</Text>
-          <Text style={styles.employeePosition}>{item.position}</Text>
-          {item.phone && (
-            <Text style={styles.employeeContact}>
-              <Ionicons name="call-outline" size={12} color="#64748b" /> {item.phone}
-            </Text>
+      <View style={styles.memberInfo}>
+        {item.profile_photo ? (
+          <Image source={{ uri: item.profile_photo }} style={styles.avatar} />
+        ) : (
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{item.name.charAt(0).toUpperCase()}</Text>
+          </View>
+        )}
+        <View style={styles.memberDetails}>
+          <View style={styles.nameRow}>
+            <Text style={styles.memberName}>{item.name}</Text>
+            {item.role === 'admin' && (
+              <View style={styles.adminBadge}>
+                <Text style={styles.adminBadgeText}>Admin</Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.memberPosition}>{item.position || 'Employee'}</Text>
+          {item.assigned_car_info && (
+            <View style={styles.carInfo}>
+              <Ionicons name="car" size={12} color="#64748b" />
+              <Text style={styles.carText}>{item.assigned_car_info}</Text>
+            </View>
           )}
         </View>
       </View>
-      <View style={styles.employeeActions}>
-        <TouchableOpacity
-          style={styles.actionButton}
-          onPress={() => openEditModal(item)}
-        >
-          <Ionicons name="pencil" size={18} color="#3b82f6" />
+      {isAdmin && item.id !== user?.id && (
+        <TouchableOpacity style={styles.removeButton} onPress={() => handleRemoveMember(item)}>
+          <Ionicons name="close" size={18} color="#ef4444" />
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.actionButton}
-          onPress={() => handleDelete(item)}
-        >
+      )}
+    </TouchableOpacity>
+  );
+
+  const renderInvitation = ({ item }: { item: Invitation }) => (
+    <View style={styles.inviteCard}>
+      <View style={styles.inviteInfo}>
+        <View style={styles.inviteAvatar}>
+          <Ionicons name="mail" size={20} color="#f59e0b" />
+        </View>
+        <View style={styles.inviteDetails}>
+          <Text style={styles.inviteName}>{item.name}</Text>
+          <Text style={styles.inviteEmail}>{item.email}</Text>
+          <View style={styles.statusRow}>
+            <View style={[styles.statusBadge, item.status === 'accepted' ? styles.statusAccepted : styles.statusPending]}>
+              <Text style={styles.statusText}>{item.status}</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+      <View style={styles.inviteActions}>
+        {item.status === 'pending' && (
+          <TouchableOpacity style={styles.copyButton} onPress={() => handleCopyCode(item.invite_code)}>
+            <Ionicons name="copy" size={18} color="#3b82f6" />
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity style={styles.deleteButton} onPress={() => handleDeleteInvitation(item.id)}>
           <Ionicons name="trash" size={18} color="#ef4444" />
         </TouchableOpacity>
       </View>
-    </TouchableOpacity>
+    </View>
   );
 
   if (loading) {
@@ -185,40 +231,79 @@ export default function EmployeesScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>Employees</Text>
-        <TouchableOpacity style={styles.addButton} onPress={openAddModal}>
-          <Ionicons name="add" size={24} color="#fff" />
-        </TouchableOpacity>
+        <Text style={styles.title}>Team</Text>
+        {isAdmin && (
+          <TouchableOpacity style={styles.inviteButton} onPress={() => setInviteModalVisible(true)}>
+            <Ionicons name="person-add" size={20} color="#fff" />
+          </TouchableOpacity>
+        )}
       </View>
 
-      <FlatList
-        data={employees}
-        renderItem={renderEmployee}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#3b82f6" />
-        }
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Ionicons name="people-outline" size={64} color="#64748b" />
-            <Text style={styles.emptyText}>No employees yet</Text>
-            <Text style={styles.emptySubtext}>Add your first employee to get started</Text>
-          </View>
-        }
-      />
+      {isAdmin && (
+        <View style={styles.tabBar}>
+          <TouchableOpacity
+            style={[styles.tab, activeTab === 'team' && styles.tabActive]}
+            onPress={() => setActiveTab('team')}
+          >
+            <Text style={[styles.tabText, activeTab === 'team' && styles.tabTextActive]}>
+              Members ({team.length})
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tab, activeTab === 'invitations' && styles.tabActive]}
+            onPress={() => setActiveTab('invitations')}
+          >
+            <Text style={[styles.tabText, activeTab === 'invitations' && styles.tabTextActive]}>
+              Invitations ({invitations.filter(i => i.status === 'pending').length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      {activeTab === 'team' ? (
+        <FlatList
+          data={team}
+          renderItem={renderTeamMember}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#3b82f6" />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="people-outline" size={64} color="#64748b" />
+              <Text style={styles.emptyText}>No team members yet</Text>
+            </View>
+          }
+        />
+      ) : (
+        <FlatList
+          data={invitations}
+          renderItem={renderInvitation}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#3b82f6" />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="mail-outline" size={64} color="#64748b" />
+              <Text style={styles.emptyText}>No invitations sent</Text>
+            </View>
+          }
+        />
+      )}
+
+      {/* Invite Modal */}
+      <Modal visible={inviteModalVisible} animationType="slide" transparent>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.modalContainer}
         >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {editingEmployee ? 'Edit Employee' : 'Add Employee'}
-              </Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
+              <Text style={styles.modalTitle}>Invite Team Member</Text>
+              <TouchableOpacity onPress={() => setInviteModalVisible(false)}>
                 <Ionicons name="close" size={24} color="#f8fafc" />
               </TouchableOpacity>
             </View>
@@ -229,60 +314,40 @@ export default function EmployeesScreen() {
                 style={styles.input}
                 placeholder="Employee name"
                 placeholderTextColor="#64748b"
-                value={formData.name}
-                onChangeText={(text) => setFormData({ ...formData, name: text })}
+                value={inviteForm.name}
+                onChangeText={(text) => setInviteForm({ ...inviteForm, name: text })}
               />
 
-              <Text style={styles.inputLabel}>Email</Text>
+              <Text style={styles.inputLabel}>Email *</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Email address"
+                placeholder="employee@email.com"
                 placeholderTextColor="#64748b"
-                value={formData.email}
-                onChangeText={(text) => setFormData({ ...formData, email: text })}
+                value={inviteForm.email}
+                onChangeText={(text) => setInviteForm({ ...inviteForm, email: text })}
                 keyboardType="email-address"
                 autoCapitalize="none"
-              />
-
-              <Text style={styles.inputLabel}>Phone</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Phone number"
-                placeholderTextColor="#64748b"
-                value={formData.phone}
-                onChangeText={(text) => setFormData({ ...formData, phone: text })}
-                keyboardType="phone-pad"
               />
 
               <Text style={styles.inputLabel}>Position</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Position"
+                placeholder="e.g., Painter, Manager"
                 placeholderTextColor="#64748b"
-                value={formData.position}
-                onChangeText={(text) => setFormData({ ...formData, position: text })}
-              />
-
-              <Text style={styles.inputLabel}>Hourly Rate (€)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="0.00"
-                placeholderTextColor="#64748b"
-                value={formData.hourly_rate}
-                onChangeText={(text) => setFormData({ ...formData, hourly_rate: text })}
-                keyboardType="decimal-pad"
+                value={inviteForm.position}
+                onChangeText={(text) => setInviteForm({ ...inviteForm, position: text })}
               />
             </ScrollView>
 
             <TouchableOpacity
               style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-              onPress={handleSave}
+              onPress={handleInvite}
               disabled={saving}
             >
               {saving ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.saveButtonText}>Save Employee</Text>
+                <Text style={styles.saveButtonText}>Send Invitation</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -314,7 +379,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#f8fafc',
   },
-  addButton: {
+  inviteButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
@@ -322,11 +387,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  tabBar: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    marginBottom: 12,
+    gap: 12,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    backgroundColor: '#1e293b',
+    borderRadius: 10,
+  },
+  tabActive: {
+    backgroundColor: '#3b82f6',
+  },
+  tabText: {
+    color: '#64748b',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  tabTextActive: {
+    color: '#fff',
+  },
   listContent: {
     padding: 20,
     paddingTop: 0,
   },
-  employeeCard: {
+  memberCard: {
     backgroundColor: '#1e293b',
     borderRadius: 12,
     padding: 16,
@@ -335,7 +424,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  employeeInfo: {
+  memberInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
@@ -348,39 +437,134 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
+    overflow: 'hidden',
   },
   avatarText: {
     color: '#fff',
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '600',
   },
-  employeeDetails: {
+  memberDetails: {
     flex: 1,
   },
-  employeeName: {
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  memberName: {
     color: '#f8fafc',
     fontSize: 16,
     fontWeight: '600',
   },
-  employeePosition: {
+  adminBadge: {
+    backgroundColor: '#3b82f6',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  adminBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  memberPosition: {
     color: '#94a3b8',
     fontSize: 14,
     marginTop: 2,
   },
-  employeeContact: {
-    color: '#64748b',
-    fontSize: 12,
+  carInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     marginTop: 4,
   },
-  employeeActions: {
+  carText: {
+    color: '#64748b',
+    fontSize: 12,
+  },
+  removeButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#7f1d1d',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inviteCard: {
+    backgroundColor: '#1e293b',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  inviteInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  inviteAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#422006',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  inviteDetails: {
+    flex: 1,
+  },
+  inviteName: {
+    color: '#f8fafc',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  inviteEmail: {
+    color: '#64748b',
+    fontSize: 13,
+    marginTop: 2,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    marginTop: 6,
+  },
+  statusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  statusPending: {
+    backgroundColor: '#422006',
+  },
+  statusAccepted: {
+    backgroundColor: '#14532d',
+  },
+  statusText: {
+    color: '#f59e0b',
+    fontSize: 11,
+    fontWeight: '500',
+    textTransform: 'capitalize',
+  },
+  inviteActions: {
     flexDirection: 'row',
     gap: 8,
   },
-  actionButton: {
+  copyButton: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#334155',
+    backgroundColor: '#1e3a5f',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#7f1d1d',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -389,15 +573,9 @@ const styles = StyleSheet.create({
     paddingTop: 60,
   },
   emptyText: {
-    color: '#f8fafc',
-    fontSize: 18,
-    fontWeight: '600',
-    marginTop: 16,
-  },
-  emptySubtext: {
     color: '#64748b',
-    fontSize: 14,
-    marginTop: 4,
+    fontSize: 16,
+    marginTop: 16,
   },
   modalContainer: {
     flex: 1,
@@ -408,7 +586,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#1e293b',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    maxHeight: '85%',
+    maxHeight: '80%',
   },
   modalHeader: {
     flexDirection: 'row',

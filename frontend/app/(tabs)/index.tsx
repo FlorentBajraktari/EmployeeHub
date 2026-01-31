@@ -7,23 +7,26 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/services/api';
+import { useAuth } from '../../src/context/AuthContext';
 import { format } from 'date-fns';
 
-interface Employee {
+interface TeamMember {
   id: string;
   name: string;
   position: string;
+  profile_photo: string | null;
 }
 
 interface TimeEntry {
   id: string;
-  employee_id: string;
-  employee_name: string;
+  user_id: string;
+  user_name: string;
   clock_in: string;
   clock_out: string | null;
   work_location: string;
@@ -31,30 +34,34 @@ interface TimeEntry {
 
 interface Schedule {
   id: string;
-  employee_id: string;
-  employee_name: string;
+  user_id: string;
+  user_name: string;
   status: string;
   work_location: string | null;
 }
 
 export default function DashboardScreen() {
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const { user, isAdmin } = useAuth();
+  const [team, setTeam] = useState<TeamMember[]>([]);
   const [activeEntries, setActiveEntries] = useState<TimeEntry[]>([]);
   const [todaySchedules, setTodaySchedules] = useState<Schedule[]>([]);
+  const [myActiveEntry, setMyActiveEntry] = useState<TimeEntry | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const router = useRouter();
 
   const fetchData = async () => {
     try {
-      const [empRes, activeRes, schedRes] = await Promise.all([
-        api.get('/employees'),
+      const [teamRes, activeRes, schedRes, myActiveRes] = await Promise.all([
+        api.get('/team'),
         api.get('/time-entries/active'),
         api.get(`/schedules?date=${format(new Date(), 'yyyy-MM-dd')}`),
+        api.get('/time-entries/my-active'),
       ]);
-      setEmployees(empRes.data);
+      setTeam(teamRes.data);
       setActiveEntries(activeRes.data);
       setTodaySchedules(schedRes.data);
+      setMyActiveEntry(myActiveRes.data);
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
     } finally {
@@ -115,52 +122,86 @@ export default function DashboardScreen() {
         <View style={styles.header}>
           <View>
             <Text style={styles.greeting}>Welcome back!</Text>
-            <Text style={styles.title}>MGB Maler</Text>
+            <Text style={styles.title}>{user?.company_name || 'WorkTrack'}</Text>
           </View>
-          <View style={styles.dateContainer}>
-            <Ionicons name="calendar" size={16} color="#64748b" />
-            <Text style={styles.dateText}>{format(new Date(), 'EEE, MMM d')}</Text>
+          <View style={styles.profileButton}>
+            {user?.profile_photo ? (
+              <Image source={{ uri: user.profile_photo }} style={styles.profileImage} />
+            ) : (
+              <Text style={styles.profileInitial}>{user?.name?.charAt(0).toUpperCase()}</Text>
+            )}
           </View>
         </View>
 
-        {/* Stats Cards */}
-        <View style={styles.statsRow}>
-          <View style={[styles.statCard, { backgroundColor: '#1e3a5f' }]}>
-            <Ionicons name="people" size={24} color="#3b82f6" />
-            <Text style={styles.statNumber}>{employees.length}</Text>
-            <Text style={styles.statLabel}>Employees</Text>
+        {/* My Status Card */}
+        <View style={styles.myStatusCard}>
+          <View style={styles.myStatusHeader}>
+            <Text style={styles.myStatusTitle}>My Status</Text>
+            {myActiveEntry ? (
+              <View style={styles.activeIndicator}>
+                <View style={styles.activeDot} />
+                <Text style={styles.activeText}>Working</Text>
+              </View>
+            ) : (
+              <Text style={styles.inactiveText}>Not clocked in</Text>
+            )}
           </View>
-          <View style={[styles.statCard, { backgroundColor: '#1e3b2f' }]}>
-            <Ionicons name="time" size={24} color="#22c55e" />
-            <Text style={styles.statNumber}>{activeEntries.length}</Text>
-            <Text style={styles.statLabel}>Clocked In</Text>
-          </View>
+          {myActiveEntry && (
+            <View style={styles.myStatusDetails}>
+              <Ionicons name="location" size={14} color="#64748b" />
+              <Text style={styles.myStatusLocation}>{myActiveEntry.work_location}</Text>
+              <Text style={styles.myStatusTime}>
+                Since {format(new Date(myActiveEntry.clock_in), 'HH:mm')}
+              </Text>
+            </View>
+          )}
+          <TouchableOpacity
+            style={[styles.clockButton, myActiveEntry ? styles.clockOutButton : styles.clockInButton]}
+            onPress={() => router.push('/(tabs)/profile')}
+          >
+            <Ionicons
+              name={myActiveEntry ? 'stop-circle' : 'play-circle'}
+              size={20}
+              color="#fff"
+            />
+            <Text style={styles.clockButtonText}>
+              {myActiveEntry ? 'Clock Out' : 'Clock In'}
+            </Text>
+          </TouchableOpacity>
         </View>
+
+        {/* Stats Cards - Admin only sees all */}
+        {isAdmin && (
+          <View style={styles.statsRow}>
+            <View style={[styles.statCard, { backgroundColor: '#1e3a5f' }]}>
+              <Ionicons name="people" size={24} color="#3b82f6" />
+              <Text style={styles.statNumber}>{team.length}</Text>
+              <Text style={styles.statLabel}>Team Members</Text>
+            </View>
+            <View style={[styles.statCard, { backgroundColor: '#1e3b2f' }]}>
+              <Ionicons name="time" size={24} color="#22c55e" />
+              <Text style={styles.statNumber}>{activeEntries.length}</Text>
+              <Text style={styles.statLabel}>Clocked In</Text>
+            </View>
+          </View>
+        )}
 
         {/* Currently Working */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Currently Working</Text>
-            <TouchableOpacity onPress={() => router.push('/(tabs)/employees')}>
-              <Text style={styles.seeAllText}>See all</Text>
-            </TouchableOpacity>
-          </View>
-          {activeEntries.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Ionicons name="moon-outline" size={32} color="#64748b" />
-              <Text style={styles.emptyText}>No employees clocked in</Text>
+        {isAdmin && activeEntries.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Currently Working</Text>
             </View>
-          ) : (
-            activeEntries.slice(0, 5).map((entry) => (
+            {activeEntries.slice(0, 5).map((entry) => (
               <View key={entry.id} style={styles.activeCard}>
                 <View style={styles.activeInfo}>
                   <View style={styles.avatarSmall}>
                     <Text style={styles.avatarText}>
-                      {entry.employee_name.charAt(0).toUpperCase()}
+                      {entry.user_name.charAt(0).toUpperCase()}
                     </Text>
                   </View>
                   <View>
-                    <Text style={styles.activeName}>{entry.employee_name}</Text>
+                    <Text style={styles.activeName}>{entry.user_name}</Text>
                     <Text style={styles.activeLocation}>
                       <Ionicons name="location" size={12} color="#64748b" />
                       {' '}{entry.work_location || 'No location'}
@@ -174,9 +215,9 @@ export default function DashboardScreen() {
                   </Text>
                 </View>
               </View>
-            ))
-          )}
-        </View>
+            ))}
+          </View>
+        )}
 
         {/* Today's Schedule */}
         <View style={styles.section}>
@@ -197,7 +238,7 @@ export default function DashboardScreen() {
                 <View style={styles.scheduleInfo}>
                   <View style={[styles.statusDot, { backgroundColor: getStatusColor(schedule.status) }]} />
                   <View>
-                    <Text style={styles.scheduleName}>{schedule.employee_name}</Text>
+                    <Text style={styles.scheduleName}>{schedule.user_name}</Text>
                     <Text style={styles.scheduleLocation}>
                       {schedule.work_location || getStatusLabel(schedule.status)}
                     </Text>
@@ -245,22 +286,99 @@ const styles = StyleSheet.create({
     color: '#64748b',
   },
   title: {
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: 'bold',
     color: '#f8fafc',
   },
-  dateContainer: {
+  profileButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#3b82f6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  profileImage: {
+    width: '100%',
+    height: '100%',
+  },
+  profileInitial: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  myStatusCard: {
+    backgroundColor: '#1e293b',
+    marginHorizontal: 20,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+  },
+  myStatusHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  myStatusTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#f8fafc',
+  },
+  activeIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
     gap: 6,
   },
-  dateText: {
+  activeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22c55e',
+  },
+  activeText: {
+    color: '#22c55e',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  inactiveText: {
+    color: '#64748b',
+    fontSize: 14,
+  },
+  myStatusDetails: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 12,
+  },
+  myStatusLocation: {
     color: '#94a3b8',
     fontSize: 13,
+    flex: 1,
+  },
+  myStatusTime: {
+    color: '#64748b',
+    fontSize: 13,
+  },
+  clockButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 10,
+    gap: 8,
+  },
+  clockInButton: {
+    backgroundColor: '#22c55e',
+  },
+  clockOutButton: {
+    backgroundColor: '#ef4444',
+  },
+  clockButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
   },
   statsRow: {
     flexDirection: 'row',
@@ -276,12 +394,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   statNumber: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: 'bold',
     color: '#f8fafc',
   },
   statLabel: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#94a3b8',
   },
   section: {
