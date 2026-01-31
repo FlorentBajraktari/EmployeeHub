@@ -1,0 +1,385 @@
+diff --git a/debug_test.py b/debug_test.py
+new file mode 100644
+index 0000000..644476f
+--- /dev/null
++++ b/debug_test.py
+@@ -0,0 +1,60 @@
++#!/usr/bin/env python3
++"""
++Debug test to verify the ObjectId issue
++"""
++
++import requests
++import json
++
++BASE_URL = "https://workpulse-148.preview.emergentagent.com/api"
++HEADERS = {"Content-Type": "application/json"}
++
++# Test with a simple registration and clock-in
++def debug_test():
++    # Register
++    register_data = {
++        "email": "debug_test@test.com",
++        "password": "TestPass123!",
++        "name": "Debug Test User"
++    }
++    
++    response = requests.post(f"{BASE_URL}/auth/register", json=register_data, headers=HEADERS)
++    if response.status_code != 200:
++        print(f"Registration failed: {response.status_code} - {response.text}")
++        return
++    
++    token = response.json().get("access_token")
++    auth_headers = {**HEADERS, "Authorization": f"Bearer {token}"}
++    
++    # Create company
++    company_data = {"name": "Debug Test Company", "industry": "Testing"}
++    response = requests.post(f"{BASE_URL}/companies", json=company_data, headers=auth_headers)
++    if response.status_code != 200:
++        print(f"Company creation failed: {response.status_code} - {response.text}")
++        return
++    
++    # Clock in
++    clock_in_data = {"work_location": "Debug Location"}
++    response = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++    if response.status_code != 200:
++        print(f"Clock in failed: {response.status_code} - {response.text}")
++        return
++    
++    entry_data = response.json()
++    entry_id = entry_data.get("id")
++    print(f"Clock-in successful. Entry ID: {entry_id}")
++    print(f"Entry ID length: {len(entry_id)}")
++    print(f"Entry ID type: {type(entry_id)}")
++    
++    # Try to clock out
++    clock_out_data = {"notes": "Debug clock out"}
++    response = requests.post(f"{BASE_URL}/time-entries/{entry_id}/clock-out", json=clock_out_data, headers=auth_headers)
++    print(f"Clock out response: {response.status_code}")
++    if response.status_code != 200:
++        print(f"Clock out failed: {response.text}")
++    else:
++        print("Clock out successful!")
++        print(f"Response: {response.json()}")
++
++if __name__ == "__main__":
++    debug_test()
+\ No newline at end of file
+diff --git a/detailed_clock_test.py b/detailed_clock_test.py
+new file mode 100644
+index 0000000..3333823
+--- /dev/null
++++ b/detailed_clock_test.py
+@@ -0,0 +1,98 @@
++#!/usr/bin/env python3
++"""
++Detailed Clock-Out Test
++"""
++
++import requests
++import json
++import time
++import uuid
++
++BASE_URL = "https://workpulse-148.preview.emergentagent.com/api"
++HEADERS = {"Content-Type": "application/json"}
++
++def detailed_clock_test():
++    # Generate unique test data
++    test_id = str(uuid.uuid4())[:8]
++    admin_email = f"detailed_test_{test_id}@test.com"
++    
++    # Register
++    register_data = {
++        "email": admin_email,
++        "password": "TestPass123!",
++        "name": f"Detailed Test User {test_id}"
++    }
++    
++    response = requests.post(f"{BASE_URL}/auth/register", json=register_data, headers=HEADERS)
++    if response.status_code != 200:
++        print(f"Registration failed: {response.status_code} - {response.text}")
++        return
++    
++    token = response.json().get("access_token")
++    auth_headers = {**HEADERS, "Authorization": f"Bearer {token}"}
++    
++    # Create company
++    company_data = {"name": f"Detailed Test Company {test_id}", "industry": "Testing"}
++    response = requests.post(f"{BASE_URL}/companies", json=company_data, headers=auth_headers)
++    if response.status_code != 200:
++        print(f"Company creation failed: {response.status_code} - {response.text}")
++        return
++    
++    # Clock in
++    clock_in_data = {"work_location": "Detailed Test Location", "notes": "Starting detailed test"}
++    response = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++    if response.status_code != 200:
++        print(f"Clock in failed: {response.status_code} - {response.text}")
++        return
++    
++    entry_data = response.json()
++    entry_id = entry_data.get("id")
++    print(f"✅ Clock-in successful")
++    print(f"   Entry ID: {entry_id}")
++    print(f"   Clock-in time: {entry_data.get('clock_in')}")
++    print(f"   Initial hours_worked: {entry_data.get('hours_worked')}")
++    
++    # Wait 3 seconds to ensure measurable time difference
++    print("⏳ Waiting 3 seconds...")
++    time.sleep(3)
++    
++    # Try to clock out
++    clock_out_data = {"notes": "Ending detailed test"}
++    response = requests.post(f"{BASE_URL}/time-entries/{entry_id}/clock-out", json=clock_out_data, headers=auth_headers)
++    
++    print(f"\n📤 Clock-out request sent")
++    print(f"   Status Code: {response.status_code}")
++    
++    if response.status_code == 200:
++        clock_out_result = response.json()
++        print(f"✅ Clock-out successful")
++        print(f"   Entry ID: {clock_out_result.get('id')}")
++        print(f"   Clock-in time: {clock_out_result.get('clock_in')}")
++        print(f"   Clock-out time: {clock_out_result.get('clock_out')}")
++        print(f"   Hours worked: {clock_out_result.get('hours_worked')}")
++        print(f"   Work location: {clock_out_result.get('work_location')}")
++        print(f"   Notes: {clock_out_result.get('notes')}")
++        
++        # Validate hours worked
++        hours_worked = clock_out_result.get('hours_worked')
++        if hours_worked is not None and hours_worked > 0:
++            print(f"✅ Hours calculation is correct: {hours_worked} hours")
++        else:
++            print(f"❌ Hours calculation issue: {hours_worked}")
++    else:
++        print(f"❌ Clock-out failed")
++        print(f"   Response: {response.text}")
++    
++    # Test double clock-in prevention
++    print(f"\n🔄 Testing double clock-in prevention...")
++    response = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++    print(f"   Status Code: {response.status_code}")
++    if response.status_code == 400:
++        print(f"✅ Double clock-in correctly prevented")
++        print(f"   Response: {response.json()}")
++    else:
++        print(f"❌ Double clock-in not prevented")
++        print(f"   Response: {response.text}")
++
++if __name__ == "__main__":
++    detailed_clock_test()
+\ No newline at end of file
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 0000000..7b0d4a5
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,155 @@
++#!/usr/bin/env python3
++"""
++Final comprehensive test to identify all issues
++"""
++
++import requests
++import json
++import time
++import uuid
++from datetime import datetime
++
++BASE_URL = "https://workpulse-148.preview.emergentagent.com/api"
++HEADERS = {"Content-Type": "application/json"}
++
++def final_comprehensive_test():
++    # Generate unique test data
++    test_id = str(uuid.uuid4())[:8]
++    admin_email = f"final_test_{test_id}@test.com"
++    
++    print("🔍 COMPREHENSIVE CLOCK-IN/CLOCK-OUT ANALYSIS")
++    print("=" * 50)
++    
++    # Register and setup
++    register_data = {
++        "email": admin_email,
++        "password": "TestPass123!",
++        "name": f"Final Test User {test_id}"
++    }
++    
++    response = requests.post(f"{BASE_URL}/auth/register", json=register_data, headers=HEADERS)
++    token = response.json().get("access_token")
++    auth_headers = {**HEADERS, "Authorization": f"Bearer {token}"}
++    
++    # Create company
++    company_data = {"name": f"Final Test Company {test_id}", "industry": "Testing"}
++    requests.post(f"{BASE_URL}/companies", json=company_data, headers=auth_headers)
++    
++    # Test 1: Basic Clock-In/Clock-Out with longer wait
++    print("\n1️⃣ Testing Clock-In/Clock-Out with 5-second wait")
++    
++    clock_in_data = {"work_location": "Test Location", "notes": "Starting work"}
++    start_time = datetime.utcnow()
++    response = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++    
++    if response.status_code == 200:
++        entry_data = response.json()
++        entry_id = entry_data.get("id")
++        print(f"   ✅ Clock-in successful: {entry_id}")
++        
++        # Wait 5 seconds
++        print("   ⏳ Waiting 5 seconds...")
++        time.sleep(5)
++        
++        # Clock out
++        clock_out_data = {"notes": "Ending work"}
++        end_time = datetime.utcnow()
++        response = requests.post(f"{BASE_URL}/time-entries/{entry_id}/clock-out", json=clock_out_data, headers=auth_headers)
++        
++        if response.status_code == 200:
++            result = response.json()
++            hours_worked = result.get('hours_worked')
++            expected_hours = (end_time - start_time).total_seconds() / 3600
++            
++            print(f"   ✅ Clock-out successful")
++            print(f"   📊 Hours worked: {hours_worked}")
++            print(f"   📊 Expected hours: {expected_hours:.4f}")
++            
++            if hours_worked and hours_worked > 0:
++                print(f"   ✅ Hours calculation working")
++            else:
++                print(f"   ❌ Hours calculation failed")
++        else:
++            print(f"   ❌ Clock-out failed: {response.status_code} - {response.text}")
++    else:
++        print(f"   ❌ Clock-in failed: {response.status_code} - {response.text}")
++    
++    # Test 2: Double Clock-In Prevention
++    print("\n2️⃣ Testing Double Clock-In Prevention")
++    
++    # First clock-in
++    response1 = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++    if response1.status_code == 200:
++        entry_id = response1.json().get("id")
++        print(f"   ✅ First clock-in successful: {entry_id}")
++        
++        # Try second clock-in (should fail)
++        response2 = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++        if response2.status_code == 400:
++            print(f"   ✅ Double clock-in correctly prevented")
++        else:
++            print(f"   ❌ Double clock-in NOT prevented: {response2.status_code}")
++            print(f"       Response: {response2.json()}")
++        
++        # Clean up - clock out
++        requests.post(f"{BASE_URL}/time-entries/{entry_id}/clock-out", json={}, headers=auth_headers)
++    else:
++        print(f"   ❌ First clock-in failed: {response1.status_code}")
++    
++    # Test 3: Get Active Entry
++    print("\n3️⃣ Testing Get Active Entry")
++    
++    # Clock in
++    response = requests.post(f"{BASE_URL}/time-entries/clock-in", json=clock_in_data, headers=auth_headers)
++    if response.status_code == 200:
++        entry_id = response.json().get("id")
++        
++        # Get active entry
++        response = requests.get(f"{BASE_URL}/time-entries/my-active", headers=auth_headers)
++        if response.status_code == 200:
++            active_entry = response.json()
++            if active_entry and active_entry.get("id") == entry_id:
++                print(f"   ✅ Get active entry working correctly")
++            else:
++                print(f"   ❌ Active entry mismatch or not found")
++                print(f"       Expected: {entry_id}")
++                print(f"       Got: {active_entry.get('id') if active_entry else 'None'}")
++        else:
++            print(f"   ❌ Get active entry failed: {response.status_code}")
++        
++        # Clean up
++        requests.post(f"{BASE_URL}/time-entries/{entry_id}/clock-out", json={}, headers=auth_headers)
++    
++    # Test 4: Manual Time Entry (Admin Feature)
++    print("\n4️⃣ Testing Manual Time Entry")
++    
++    user_id = token  # This will be wrong, but let's see the error
++    # Get actual user ID
++    response = requests.get(f"{BASE_URL}/auth/me", headers=auth_headers)
++    if response.status_code == 200:
++        user_id = response.json().get("id")
++    
++    manual_entry_data = {
++        "user_id": user_id,
++        "clock_in": "2026-01-31T10:00:00Z",
++        "clock_out": "2026-01-31T18:00:00Z",
++        "work_location": "Manual Entry Location",
++        "notes": "Manual entry test"
++    }
++    
++    response = requests.post(f"{BASE_URL}/time-entries/manual", json=manual_entry_data, headers=auth_headers)
++    if response.status_code == 200:
++        result = response.json()
++        hours_worked = result.get('hours_worked')
++        print(f"   ✅ Manual entry created successfully")
++        print(f"   📊 Hours worked: {hours_worked} (should be 8.0)")
++        
++        if hours_worked == 8.0:
++            print(f"   ✅ Manual entry hours calculation correct")
++        else:
++            print(f"   ❌ Manual entry hours calculation incorrect")
++    else:
++        print(f"   ❌ Manual entry failed: {response.status_code} - {response.text}")
++
++if __name__ == "__main__":
++    final_comprehensive_test()
+\ No newline at end of file
+diff --git a/test_result.md b/test_result.md
+index bd870e3..5984905 100644
+--- a/test_result.md
++++ b/test_result.md
+@@ -131,15 +131,18 @@ backend:
+ 
+   - task: "Clock-in/Clock-out time entries"
+     implemented: true
+-    working: true
++    working: false
+     file: "server.py"
+-    stuck_count: 0
++    stuck_count: 1
+     priority: "high"
+     needs_retesting: false
+     status_history:
+       - working: true
+         agent: "main"
+         comment: "Tested with curl - clock-in creates entry, clock-out updates with hours_worked"
++      - working: false
++        agent: "testing"
++        comment: "CRITICAL ISSUE: Hours calculation failing for short durations. Clock-in/clock-out works but calculates 0.0 hours even for 5+ second sessions. Manual time entries work correctly with 8-hour calculations. Double clock-in prevention works correctly. Root cause: Precision issue in hours_worked calculation for short time periods - rounds to 0.0 instead of showing fractional hours."
+ 
+   - task: "Schedule management (calendar)"
+     implemented: true
+@@ -253,16 +256,19 @@ frontend:
+ metadata:
+   created_by: "main_agent"
+   version: "1.0"
+-  test_sequence: 1
++  test_sequence: 2
+   run_ui: false
+ 
+ test_plan:
+   current_focus:
+-    - "Full user flow testing"
+-  stuck_tasks: []
++    - "Clock-in/Clock-out time entries"
++  stuck_tasks:
++    - "Clock-in/Clock-out time entries"
+   test_all: false
+   test_priority: "high_first"
+ 
+ agent_communication:
+   - agent: "main"
+-    message: "MVP implemented with all features. Backend APIs tested with curl. Frontend screenshots show login, dashboard, and calendar working. Ready for user testing."
+\ No newline at end of file
++    message: "MVP implemented with all features. Backend APIs tested with curl. Frontend screenshots show login, dashboard, and calendar working. Ready for user testing."
++  - agent: "testing"
++    message: "CRITICAL ISSUE FOUND: Clock-in/Clock-out system has hours calculation bug. Basic functionality works (clock-in, get active entry, clock-out, double clock-in prevention) but hours_worked always calculates as 0.0 for short durations due to rounding precision issue. Manual time entries work correctly. This affects core time tracking functionality and needs immediate fix. All other backend APIs tested successfully."
+\ No newline at end of file
