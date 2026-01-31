@@ -6,16 +6,18 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, subWeeks, subMonths, addWeeks, addMonths } from 'date-fns';
 import { api } from '../../src/services/api';
+import { useAuth } from '../../src/context/AuthContext';
 
 interface HourReport {
-  employee_id: string;
-  employee_name: string;
+  user_id: string;
+  user_name: string;
   total_hours: number;
   total_days_worked: number;
   entries: any[];
@@ -29,6 +31,7 @@ interface MaterialSummary {
 }
 
 export default function ReportsScreen() {
+  const { isAdmin } = useAuth();
   const [reportType, setReportType] = useState<'weekly' | 'monthly'>('weekly');
   const [currentDate, setCurrentDate] = useState(new Date());
   const [hoursReport, setHoursReport] = useState<HourReport[]>([]);
@@ -125,27 +128,15 @@ export default function ReportsScreen() {
           style={[styles.tab, activeTab === 'hours' && styles.tabActive]}
           onPress={() => setActiveTab('hours')}
         >
-          <Ionicons
-            name="time-outline"
-            size={20}
-            color={activeTab === 'hours' ? '#3b82f6' : '#64748b'}
-          />
-          <Text style={[styles.tabText, activeTab === 'hours' && styles.tabTextActive]}>
-            Hours
-          </Text>
+          <Ionicons name="time-outline" size={20} color={activeTab === 'hours' ? '#3b82f6' : '#64748b'} />
+          <Text style={[styles.tabText, activeTab === 'hours' && styles.tabTextActive]}>Hours</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.tab, activeTab === 'materials' && styles.tabActive]}
           onPress={() => setActiveTab('materials')}
         >
-          <Ionicons
-            name="cube-outline"
-            size={20}
-            color={activeTab === 'materials' ? '#3b82f6' : '#64748b'}
-          />
-          <Text style={[styles.tabText, activeTab === 'materials' && styles.tabTextActive]}>
-            Materials
-          </Text>
+          <Ionicons name="cube-outline" size={20} color={activeTab === 'materials' ? '#3b82f6' : '#64748b'} />
+          <Text style={[styles.tabText, activeTab === 'materials' && styles.tabTextActive]}>Materials</Text>
         </TouchableOpacity>
       </View>
 
@@ -157,7 +148,6 @@ export default function ReportsScreen() {
         <ScrollView style={styles.content}>
           {activeTab === 'hours' ? (
             <>
-              {/* Summary Cards */}
               <View style={styles.summaryRow}>
                 <View style={[styles.summaryCard, { backgroundColor: '#1e3a5f' }]}>
                   <Ionicons name="time" size={24} color="#3b82f6" />
@@ -171,8 +161,9 @@ export default function ReportsScreen() {
                 </View>
               </View>
 
-              {/* Employee Hours */}
-              <Text style={styles.sectionTitle}>Hours by Employee</Text>
+              <Text style={styles.sectionTitle}>
+                {isAdmin ? 'Hours by Team Member' : 'Your Hours'}
+              </Text>
               {hoursReport.length === 0 ? (
                 <View style={styles.emptyCard}>
                   <Ionicons name="document-outline" size={32} color="#64748b" />
@@ -180,15 +171,15 @@ export default function ReportsScreen() {
                 </View>
               ) : (
                 hoursReport.map((report) => (
-                  <View key={report.employee_id} style={styles.reportCard}>
+                  <View key={report.user_id} style={styles.reportCard}>
                     <View style={styles.reportHeader}>
                       <View style={styles.avatar}>
                         <Text style={styles.avatarText}>
-                          {report.employee_name.charAt(0).toUpperCase()}
+                          {report.user_name.charAt(0).toUpperCase()}
                         </Text>
                       </View>
                       <View style={styles.reportInfo}>
-                        <Text style={styles.reportName}>{report.employee_name}</Text>
+                        <Text style={styles.reportName}>{report.user_name}</Text>
                         <Text style={styles.reportDays}>
                           {report.total_days_worked} days worked
                         </Text>
@@ -212,7 +203,6 @@ export default function ReportsScreen() {
             </>
           ) : (
             <>
-              {/* Materials Summary */}
               <Text style={styles.sectionTitle}>Materials Used</Text>
               {materialsSummary.length === 0 ? (
                 <View style={styles.emptyCard}>
@@ -250,239 +240,49 @@ export default function ReportsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#f8fafc',
-  },
-  reportTypeToggle: {
-    flexDirection: 'row',
-    backgroundColor: '#1e293b',
-    borderRadius: 8,
-    padding: 4,
-  },
-  toggleButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  toggleButtonActive: {
-    backgroundColor: '#3b82f6',
-  },
-  toggleText: {
-    color: '#64748b',
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  toggleTextActive: {
-    color: '#fff',
-  },
-  periodSelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingBottom: 16,
-  },
-  navButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#1e293b',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  periodText: {
-    color: '#f8fafc',
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  tabBar: {
-    flexDirection: 'row',
-    paddingHorizontal: 20,
-    marginBottom: 16,
-    gap: 12,
-  },
-  tab: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    gap: 8,
-  },
-  tabActive: {
-    backgroundColor: '#1e3a5f',
-  },
-  tabText: {
-    color: '#64748b',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  tabTextActive: {
-    color: '#3b82f6',
-  },
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: 20,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 24,
-  },
-  summaryCard: {
-    flex: 1,
-    padding: 16,
-    borderRadius: 16,
-    alignItems: 'center',
-    gap: 8,
-  },
-  summaryNumber: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#f8fafc',
-  },
-  summaryLabel: {
-    fontSize: 12,
-    color: '#94a3b8',
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#f8fafc',
-    marginBottom: 12,
-  },
-  emptyCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 32,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyText: {
-    color: '#64748b',
-    fontSize: 14,
-  },
-  reportCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-  },
-  reportHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#3b82f6',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  avatarText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  reportInfo: {
-    flex: 1,
-  },
-  reportName: {
-    color: '#f8fafc',
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  reportDays: {
-    color: '#64748b',
-    fontSize: 13,
-    marginTop: 2,
-  },
-  reportHours: {
-    alignItems: 'flex-end',
-  },
-  hoursNumber: {
-    color: '#3b82f6',
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  hoursLabel: {
-    color: '#64748b',
-    fontSize: 12,
-  },
-  progressBar: {
-    height: 6,
-    backgroundColor: '#334155',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#3b82f6',
-    borderRadius: 3,
-  },
-  materialCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  materialIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: '#422006',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  materialInfo: {
-    flex: 1,
-  },
-  materialName: {
-    color: '#f8fafc',
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  materialUsage: {
-    color: '#64748b',
-    fontSize: 13,
-    marginTop: 2,
-  },
-  materialQuantity: {
-    alignItems: 'flex-end',
-  },
-  quantityNumber: {
-    color: '#f59e0b',
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  quantityUnit: {
-    color: '#64748b',
-    fontSize: 12,
-  },
+  container: { flex: 1, backgroundColor: '#0f172a' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16 },
+  title: { fontSize: 28, fontWeight: 'bold', color: '#f8fafc' },
+  reportTypeToggle: { flexDirection: 'row', backgroundColor: '#1e293b', borderRadius: 8, padding: 4 },
+  toggleButton: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 },
+  toggleButtonActive: { backgroundColor: '#3b82f6' },
+  toggleText: { color: '#64748b', fontSize: 13, fontWeight: '500' },
+  toggleTextActive: { color: '#fff' },
+  periodSelector: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingBottom: 16 },
+  navButton: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#1e293b', alignItems: 'center', justifyContent: 'center' },
+  periodText: { color: '#f8fafc', fontSize: 16, fontWeight: '500' },
+  tabBar: { flexDirection: 'row', paddingHorizontal: 20, marginBottom: 16, gap: 12 },
+  tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, backgroundColor: '#1e293b', borderRadius: 12, gap: 8 },
+  tabActive: { backgroundColor: '#1e3a5f' },
+  tabText: { color: '#64748b', fontSize: 14, fontWeight: '500' },
+  tabTextActive: { color: '#3b82f6' },
+  loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  content: { flex: 1, paddingHorizontal: 20 },
+  summaryRow: { flexDirection: 'row', gap: 12, marginBottom: 24 },
+  summaryCard: { flex: 1, padding: 16, borderRadius: 16, alignItems: 'center', gap: 8 },
+  summaryNumber: { fontSize: 28, fontWeight: 'bold', color: '#f8fafc' },
+  summaryLabel: { fontSize: 12, color: '#94a3b8' },
+  sectionTitle: { fontSize: 18, fontWeight: '600', color: '#f8fafc', marginBottom: 12 },
+  emptyCard: { backgroundColor: '#1e293b', borderRadius: 12, padding: 32, alignItems: 'center', gap: 8 },
+  emptyText: { color: '#64748b', fontSize: 14 },
+  reportCard: { backgroundColor: '#1e293b', borderRadius: 12, padding: 16, marginBottom: 12 },
+  reportHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#3b82f6', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  avatarText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  reportInfo: { flex: 1 },
+  reportName: { color: '#f8fafc', fontSize: 15, fontWeight: '500' },
+  reportDays: { color: '#64748b', fontSize: 13, marginTop: 2 },
+  reportHours: { alignItems: 'flex-end' },
+  hoursNumber: { color: '#3b82f6', fontSize: 20, fontWeight: 'bold' },
+  hoursLabel: { color: '#64748b', fontSize: 12 },
+  progressBar: { height: 6, backgroundColor: '#334155', borderRadius: 3, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: '#3b82f6', borderRadius: 3 },
+  materialCard: { backgroundColor: '#1e293b', borderRadius: 12, padding: 16, marginBottom: 12, flexDirection: 'row', alignItems: 'center' },
+  materialIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#422006', alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  materialInfo: { flex: 1 },
+  materialName: { color: '#f8fafc', fontSize: 15, fontWeight: '500' },
+  materialUsage: { color: '#64748b', fontSize: 13, marginTop: 2 },
+  materialQuantity: { alignItems: 'flex-end' },
+  quantityNumber: { color: '#f59e0b', fontSize: 20, fontWeight: 'bold' },
+  quantityUnit: { color: '#64748b', fontSize: 12 },
 });
