@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,16 +17,18 @@ import { useFocusEffect } from 'expo-router';
 import { Calendar } from 'react-native-calendars';
 import { format, startOfWeek, addDays } from 'date-fns';
 import { api } from '../../src/services/api';
+import { useAuth } from '../../src/context/AuthContext';
 
-interface Employee {
+interface TeamMember {
   id: string;
   name: string;
+  profile_photo: string | null;
 }
 
 interface Schedule {
   id: string;
-  employee_id: string;
-  employee_name: string;
+  user_id: string;
+  user_name: string;
   date: string;
   status: string;
   work_location: string | null;
@@ -40,12 +43,13 @@ const STATUS_OPTIONS = [
 ];
 
 export default function CalendarScreen() {
+  const { user, isAdmin } = useAuth();
   const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [team, setTeam] = useState<TeamMember[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
-  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null);
   const [formData, setFormData] = useState({
     status: 'working',
     work_location: '',
@@ -56,8 +60,8 @@ export default function CalendarScreen() {
 
   const fetchData = async () => {
     try {
-      const [empRes, schedRes] = await Promise.all([
-        api.get('/employees'),
+      const [teamRes, schedRes] = await Promise.all([
+        api.get('/team'),
         api.get('/schedules', {
           params: {
             start_date: format(startOfWeek(new Date(selectedDate)), 'yyyy-MM-dd'),
@@ -65,7 +69,7 @@ export default function CalendarScreen() {
           },
         }),
       ]);
-      setEmployees(empRes.data);
+      setTeam(teamRes.data);
       setSchedules(schedRes.data);
     } catch (error) {
       console.error('Error fetching data:', error);
@@ -97,17 +101,16 @@ export default function CalendarScreen() {
     return marked;
   };
 
-  const getDaySchedules = (date: string) => {
-    return schedules.filter((s) => s.date === date);
+  const getMemberSchedule = (memberId: string, date: string) => {
+    return schedules.find((s) => s.user_id === memberId && s.date === date);
   };
 
-  const getEmployeeSchedule = (employeeId: string, date: string) => {
-    return schedules.find((s) => s.employee_id === employeeId && s.date === date);
-  };
-
-  const openScheduleModal = (employee: Employee) => {
-    setSelectedEmployee(employee);
-    const existingSchedule = getEmployeeSchedule(employee.id, selectedDate);
+  const openScheduleModal = (member: TeamMember) => {
+    // Only admin can edit others, everyone can edit self
+    if (!isAdmin && member.id !== user?.id) return;
+    
+    setSelectedMember(member);
+    const existingSchedule = getMemberSchedule(member.id, selectedDate);
     if (existingSchedule) {
       setFormData({
         status: existingSchedule.status,
@@ -121,11 +124,11 @@ export default function CalendarScreen() {
   };
 
   const handleSaveSchedule = async () => {
-    if (!selectedEmployee) return;
+    if (!selectedMember) return;
     setSaving(true);
     try {
       await api.post('/schedules', {
-        employee_id: selectedEmployee.id,
+        user_id: selectedMember.id,
         date: selectedDate,
         status: formData.status,
         work_location: formData.work_location || null,
@@ -146,74 +149,6 @@ export default function CalendarScreen() {
 
   const getStatusLabel = (status: string) => {
     return STATUS_OPTIONS.find((o) => o.value === status)?.label || status;
-  };
-
-  const renderWeekView = () => {
-    const weekStart = startOfWeek(new Date(selectedDate));
-    const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-
-    return (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.weekView}>
-        <View>
-          {/* Header Row */}
-          <View style={styles.weekRow}>
-            <View style={styles.weekNameCell}>
-              <Text style={styles.weekHeaderText}>Employee</Text>
-            </View>
-            {days.map((day) => (
-              <View key={day.toISOString()} style={styles.weekDayCell}>
-                <Text style={styles.weekDayName}>{format(day, 'EEE')}</Text>
-                <Text style={styles.weekDayNumber}>{format(day, 'd')}</Text>
-              </View>
-            ))}
-          </View>
-
-          {/* Employee Rows */}
-          {employees.map((emp) => (
-            <View key={emp.id} style={styles.weekRow}>
-              <View style={styles.weekNameCell}>
-                <Text style={styles.weekEmployeeName} numberOfLines={1}>
-                  {emp.name}
-                </Text>
-              </View>
-              {days.map((day) => {
-                const dateStr = format(day, 'yyyy-MM-dd');
-                const schedule = getEmployeeSchedule(emp.id, dateStr);
-                return (
-                  <TouchableOpacity
-                    key={day.toISOString()}
-                    style={[
-                      styles.weekScheduleCell,
-                      schedule && { backgroundColor: getStatusColor(schedule.status) + '30' },
-                    ]}
-                    onPress={() => {
-                      setSelectedDate(dateStr);
-                      openScheduleModal(emp);
-                    }}
-                  >
-                    {schedule ? (
-                      <View style={styles.weekScheduleContent}>
-                        <View
-                          style={[
-                            styles.weekStatusDot,
-                            { backgroundColor: getStatusColor(schedule.status) },
-                          ]}
-                        />
-                        <Text style={styles.weekScheduleText} numberOfLines={2}>
-                          {schedule.work_location || getStatusLabel(schedule.status)}
-                        </Text>
-                      </View>
-                    ) : (
-                      <Ionicons name="add" size={16} color="#64748b" />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          ))}
-        </View>
-      </ScrollView>
-    );
   };
 
   if (loading) {
@@ -250,79 +185,81 @@ export default function CalendarScreen() {
         </View>
       </View>
 
-      {viewMode === 'day' ? (
-        <ScrollView>
-          <Calendar
-            current={selectedDate}
-            onDayPress={(day: any) => setSelectedDate(day.dateString)}
-            markedDates={getMarkedDates()}
-            markingType="multi-dot"
-            theme={{
-              backgroundColor: '#0f172a',
-              calendarBackground: '#0f172a',
-              textSectionTitleColor: '#94a3b8',
-              selectedDayBackgroundColor: '#3b82f6',
-              selectedDayTextColor: '#fff',
-              todayTextColor: '#3b82f6',
-              dayTextColor: '#f8fafc',
-              textDisabledColor: '#475569',
-              monthTextColor: '#f8fafc',
-              arrowColor: '#3b82f6',
-            }}
-          />
+      <ScrollView>
+        <Calendar
+          current={selectedDate}
+          onDayPress={(day: any) => setSelectedDate(day.dateString)}
+          markedDates={getMarkedDates()}
+          markingType="multi-dot"
+          theme={{
+            backgroundColor: '#0f172a',
+            calendarBackground: '#0f172a',
+            textSectionTitleColor: '#94a3b8',
+            selectedDayBackgroundColor: '#3b82f6',
+            selectedDayTextColor: '#fff',
+            todayTextColor: '#3b82f6',
+            dayTextColor: '#f8fafc',
+            textDisabledColor: '#475569',
+            monthTextColor: '#f8fafc',
+            arrowColor: '#3b82f6',
+          }}
+        />
 
-          <View style={styles.daySection}>
-            <Text style={styles.daySectionTitle}>
-              {format(new Date(selectedDate), 'EEEE, MMMM d')}
-            </Text>
+        <View style={styles.daySection}>
+          <Text style={styles.daySectionTitle}>
+            {format(new Date(selectedDate), 'EEEE, MMMM d')}
+          </Text>
 
-            {employees.map((emp) => {
-              const schedule = getEmployeeSchedule(emp.id, selectedDate);
-              return (
-                <TouchableOpacity
-                  key={emp.id}
-                  style={styles.employeeScheduleCard}
-                  onPress={() => openScheduleModal(emp)}
-                >
-                  <View style={styles.employeeScheduleInfo}>
+          {team.map((member) => {
+            const schedule = getMemberSchedule(member.id, selectedDate);
+            const canEdit = isAdmin || member.id === user?.id;
+            return (
+              <TouchableOpacity
+                key={member.id}
+                style={styles.memberScheduleCard}
+                onPress={() => openScheduleModal(member)}
+                disabled={!canEdit}
+              >
+                <View style={styles.memberScheduleInfo}>
+                  {member.profile_photo ? (
+                    <Image source={{ uri: member.profile_photo }} style={styles.avatar} />
+                  ) : (
                     <View style={styles.avatar}>
-                      <Text style={styles.avatarText}>{emp.name.charAt(0).toUpperCase()}</Text>
+                      <Text style={styles.avatarText}>{member.name.charAt(0).toUpperCase()}</Text>
                     </View>
-                    <View>
-                      <Text style={styles.employeeName}>{emp.name}</Text>
-                      {schedule ? (
-                        <View style={styles.scheduleDetails}>
-                          <View
-                            style={[
-                              styles.statusDot,
-                              { backgroundColor: getStatusColor(schedule.status) },
-                            ]}
-                          />
-                          <Text style={styles.scheduleText}>
-                            {schedule.work_location || getStatusLabel(schedule.status)}
-                          </Text>
-                        </View>
-                      ) : (
-                        <Text style={styles.noScheduleText}>No schedule set</Text>
-                      )}
-                    </View>
+                  )}
+                  <View>
+                    <Text style={styles.memberName}>{member.name}</Text>
+                    {schedule ? (
+                      <View style={styles.scheduleDetails}>
+                        <View
+                          style={[
+                            styles.statusDot,
+                            { backgroundColor: getStatusColor(schedule.status) },
+                          ]}
+                        />
+                        <Text style={styles.scheduleText}>
+                          {schedule.work_location || getStatusLabel(schedule.status)}
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.noScheduleText}>No schedule set</Text>
+                    )}
                   </View>
-                  <Ionicons name="chevron-forward" size={20} color="#64748b" />
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </ScrollView>
-      ) : (
-        renderWeekView()
-      )}
+                </View>
+                {canEdit && <Ionicons name="chevron-forward" size={20} color="#64748b" />}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ScrollView>
 
       <Modal visible={modalVisible} animationType="slide" transparent>
         <View style={styles.modalContainer}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {selectedEmployee?.name} - {format(new Date(selectedDate), 'MMM d')}
+                {selectedMember?.name} - {format(new Date(selectedDate), 'MMM d')}
               </Text>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
                 <Ionicons name="close" size={24} color="#f8fafc" />
@@ -453,7 +390,7 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     marginBottom: 16,
   },
-  employeeScheduleCard: {
+  memberScheduleCard: {
     backgroundColor: '#1e293b',
     borderRadius: 12,
     padding: 16,
@@ -462,7 +399,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  employeeScheduleInfo: {
+  memberScheduleInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -474,13 +411,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#3b82f6',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   avatarText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
   },
-  employeeName: {
+  memberName: {
     color: '#f8fafc',
     fontSize: 15,
     fontWeight: '500',
@@ -504,68 +442,6 @@ const styles = StyleSheet.create({
     color: '#64748b',
     fontSize: 13,
     marginTop: 4,
-  },
-  weekView: {
-    flex: 1,
-  },
-  weekRow: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: '#334155',
-  },
-  weekNameCell: {
-    width: 100,
-    padding: 12,
-    backgroundColor: '#1e293b',
-    justifyContent: 'center',
-  },
-  weekHeaderText: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  weekDayCell: {
-    width: 80,
-    padding: 12,
-    alignItems: 'center',
-    backgroundColor: '#1e293b',
-  },
-  weekDayName: {
-    color: '#94a3b8',
-    fontSize: 12,
-  },
-  weekDayNumber: {
-    color: '#f8fafc',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  weekEmployeeName: {
-    color: '#f8fafc',
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  weekScheduleCell: {
-    width: 80,
-    height: 60,
-    padding: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderLeftWidth: 1,
-    borderLeftColor: '#334155',
-  },
-  weekScheduleContent: {
-    alignItems: 'center',
-    gap: 4,
-  },
-  weekStatusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  weekScheduleText: {
-    color: '#94a3b8',
-    fontSize: 10,
-    textAlign: 'center',
   },
   modalContainer: {
     flex: 1,
