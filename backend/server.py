@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, UploadFile, File, Form
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -13,6 +13,8 @@ from datetime import datetime, timedelta
 import jwt
 from passlib.context import CryptContext
 from bson import ObjectId
+import base64
+import secrets
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -20,10 +22,10 @@ load_dotenv(ROOT_DIR / '.env')
 # MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ.get('DB_NAME', 'mgb_maler_db')]
+db = client[os.environ.get('DB_NAME', 'mgb_maler_multicompany_db')]
 
 # JWT Configuration
-SECRET_KEY = os.environ.get('JWT_SECRET', 'mgb-maler-secret-key-2024')
+SECRET_KEY = os.environ.get('JWT_SECRET', 'multi-company-secret-key-2024')
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 
@@ -33,7 +35,7 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 # Security
 security = HTTPBearer()
 
-app = FastAPI(title="MGB Maler Employee Management")
+app = FastAPI(title="Multi-Company Employee Management")
 api_router = APIRouter(prefix="/api")
 
 # Configure logging
@@ -42,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 # ==================== MODELS ====================
 
+# Auth & User Models
 class UserCreate(BaseModel):
     email: EmailStr
     password: str
@@ -55,6 +58,14 @@ class UserResponse(BaseModel):
     id: str
     email: str
     name: str
+    role: str  # 'admin' or 'employee'
+    company_id: Optional[str] = None
+    company_name: Optional[str] = None
+    profile_photo: Optional[str] = None
+    phone: Optional[str] = None
+    position: Optional[str] = None
+    assigned_car_id: Optional[str] = None
+    assigned_car_info: Optional[str] = None
     created_at: datetime
 
 class TokenResponse(BaseModel):
@@ -62,32 +73,70 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     user: UserResponse
 
-class EmployeeCreate(BaseModel):
-    name: str
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    position: str = "Maler"
-    hourly_rate: float = 0.0
-
-class EmployeeUpdate(BaseModel):
+class UserUpdate(BaseModel):
     name: Optional[str] = None
-    email: Optional[str] = None
     phone: Optional[str] = None
     position: Optional[str] = None
-    hourly_rate: Optional[float] = None
+    profile_photo: Optional[str] = None  # base64
 
-class EmployeeResponse(BaseModel):
+# Company Models
+class CompanyCreate(BaseModel):
+    name: str
+    industry: Optional[str] = None
+    logo: Optional[str] = None  # base64
+
+class CompanyResponse(BaseModel):
     id: str
     name: str
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    position: str
-    hourly_rate: float
+    industry: Optional[str] = None
+    logo: Optional[str] = None
+    admin_id: str
     created_at: datetime
-    is_active: bool = True
+    employee_count: int = 0
 
+# Invitation Models
+class InvitationCreate(BaseModel):
+    email: EmailStr
+    name: str
+    position: Optional[str] = "Employee"
+
+class InvitationResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    position: str
+    company_id: str
+    company_name: str
+    invite_code: str
+    status: str  # 'pending', 'accepted', 'expired'
+    created_at: datetime
+
+class AcceptInvitation(BaseModel):
+    invite_code: str
+    password: str
+
+# Company Car Models
+class CarCreate(BaseModel):
+    name: str  # e.g., "VW Transporter"
+    plate_number: str
+    assigned_to: Optional[str] = None  # employee user_id
+
+class CarUpdate(BaseModel):
+    name: Optional[str] = None
+    plate_number: Optional[str] = None
+    assigned_to: Optional[str] = None
+
+class CarResponse(BaseModel):
+    id: str
+    company_id: str
+    name: str
+    plate_number: str
+    assigned_to: Optional[str] = None
+    assigned_to_name: Optional[str] = None
+    created_at: datetime
+
+# Time Entry Models
 class TimeEntryCreate(BaseModel):
-    employee_id: str
     work_location: str = ""
     notes: Optional[str] = None
 
@@ -96,43 +145,46 @@ class TimeEntryClockOut(BaseModel):
 
 class TimeEntryResponse(BaseModel):
     id: str
-    employee_id: str
-    employee_name: str
+    user_id: str
+    user_name: str
+    company_id: str
     clock_in: datetime
     clock_out: Optional[datetime] = None
     work_location: str
     notes: Optional[str] = None
     hours_worked: Optional[float] = None
 
+# Schedule Models
 class ScheduleCreate(BaseModel):
-    employee_id: str
-    date: str  # YYYY-MM-DD format
+    user_id: str
+    date: str  # YYYY-MM-DD
     status: str  # "working", "free_day", "sick", "vacation"
     work_location: Optional[str] = None
     notes: Optional[str] = None
 
 class ScheduleResponse(BaseModel):
     id: str
-    employee_id: str
-    employee_name: str
+    user_id: str
+    user_name: str
+    company_id: str
     date: str
     status: str
     work_location: Optional[str] = None
     notes: Optional[str] = None
 
+# Material Models
 class MaterialCreate(BaseModel):
-    employee_id: str
     material_name: str
     quantity: float
-    unit: str = "pieces"  # pieces, liters, kg, meters, etc.
-    date_used: Optional[str] = None  # YYYY-MM-DD
+    unit: str = "pieces"
     project_location: Optional[str] = None
     notes: Optional[str] = None
 
 class MaterialResponse(BaseModel):
     id: str
-    employee_id: str
-    employee_name: str
+    user_id: str
+    user_name: str
+    company_id: str
     material_name: str
     quantity: float
     unit: str
@@ -141,12 +193,21 @@ class MaterialResponse(BaseModel):
     notes: Optional[str] = None
     created_at: datetime
 
-class ReportResponse(BaseModel):
-    employee_id: str
-    employee_name: str
-    total_hours: float
-    total_days_worked: int
-    entries: List[dict]
+# Work Photo Models
+class WorkPhotoCreate(BaseModel):
+    photo: str  # base64
+    description: Optional[str] = None
+    project_location: Optional[str] = None
+
+class WorkPhotoResponse(BaseModel):
+    id: str
+    user_id: str
+    user_name: str
+    company_id: str
+    photo: str
+    description: Optional[str] = None
+    project_location: Optional[str] = None
+    created_at: datetime
 
 # ==================== AUTH HELPERS ====================
 
@@ -178,10 +239,40 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
+async def get_user_response(user: dict) -> UserResponse:
+    company_name = None
+    assigned_car_info = None
+    
+    if user.get("company_id"):
+        company = await db.companies.find_one({"_id": ObjectId(user["company_id"])})
+        if company:
+            company_name = company["name"]
+    
+    if user.get("assigned_car_id"):
+        car = await db.cars.find_one({"_id": ObjectId(user["assigned_car_id"])})
+        if car:
+            assigned_car_info = f"{car['name']} ({car['plate_number']})"
+    
+    return UserResponse(
+        id=str(user["_id"]),
+        email=user["email"],
+        name=user["name"],
+        role=user.get("role", "employee"),
+        company_id=user.get("company_id"),
+        company_name=company_name,
+        profile_photo=user.get("profile_photo"),
+        phone=user.get("phone"),
+        position=user.get("position"),
+        assigned_car_id=user.get("assigned_car_id"),
+        assigned_car_info=assigned_car_info,
+        created_at=user["created_at"]
+    )
+
 # ==================== AUTH ENDPOINTS ====================
 
 @api_router.post("/auth/register", response_model=TokenResponse)
 async def register(user_data: UserCreate):
+    """Register as a new admin (will need to create company next)"""
     existing = await db.users.find_one({"email": user_data.email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -190,21 +281,20 @@ async def register(user_data: UserCreate):
         "email": user_data.email,
         "password": get_password_hash(user_data.password),
         "name": user_data.name,
+        "role": "admin",  # New registrations are admins
+        "company_id": None,
+        "profile_photo": None,
+        "phone": None,
+        "position": "Administrator",
+        "assigned_car_id": None,
         "created_at": datetime.utcnow()
     }
     result = await db.users.insert_one(user_dict)
     user_dict["_id"] = result.inserted_id
     
     token = create_access_token({"sub": str(result.inserted_id)})
-    return TokenResponse(
-        access_token=token,
-        user=UserResponse(
-            id=str(result.inserted_id),
-            email=user_dict["email"],
-            name=user_dict["name"],
-            created_at=user_dict["created_at"]
-        )
-    )
+    user_response = await get_user_response(user_dict)
+    return TokenResponse(access_token=token, user=user_response)
 
 @api_router.post("/auth/login", response_model=TokenResponse)
 async def login(user_data: UserLogin):
@@ -213,139 +303,478 @@ async def login(user_data: UserLogin):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     
     token = create_access_token({"sub": str(user["_id"])})
-    return TokenResponse(
-        access_token=token,
-        user=UserResponse(
-            id=str(user["_id"]),
-            email=user["email"],
-            name=user["name"],
-            created_at=user["created_at"]
-        )
-    )
+    user_response = await get_user_response(user)
+    return TokenResponse(access_token=token, user=user_response)
 
 @api_router.get("/auth/me", response_model=UserResponse)
-async def get_me(current_user = Depends(get_current_user)):
-    return UserResponse(
-        id=str(current_user["_id"]),
-        email=current_user["email"],
-        name=current_user["name"],
-        created_at=current_user["created_at"]
+async def get_me(current_user=Depends(get_current_user)):
+    return await get_user_response(current_user)
+
+@api_router.put("/auth/me", response_model=UserResponse)
+async def update_me(update_data: UserUpdate, current_user=Depends(get_current_user)):
+    update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+    if update_dict:
+        await db.users.update_one({"_id": current_user["_id"]}, {"$set": update_dict})
+    updated = await db.users.find_one({"_id": current_user["_id"]})
+    return await get_user_response(updated)
+
+# ==================== INVITATION ENDPOINTS ====================
+
+@api_router.post("/auth/accept-invitation", response_model=TokenResponse)
+async def accept_invitation(data: AcceptInvitation):
+    """Accept invitation and create employee account"""
+    invitation = await db.invitations.find_one({
+        "invite_code": data.invite_code,
+        "status": "pending"
+    })
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Invalid or expired invitation")
+    
+    # Check if email already registered
+    existing = await db.users.find_one({"email": invitation["email"]})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    # Create employee user
+    user_dict = {
+        "email": invitation["email"],
+        "password": get_password_hash(data.password),
+        "name": invitation["name"],
+        "role": "employee",
+        "company_id": invitation["company_id"],
+        "profile_photo": None,
+        "phone": None,
+        "position": invitation.get("position", "Employee"),
+        "assigned_car_id": None,
+        "created_at": datetime.utcnow()
+    }
+    result = await db.users.insert_one(user_dict)
+    user_dict["_id"] = result.inserted_id
+    
+    # Update invitation status
+    await db.invitations.update_one(
+        {"_id": invitation["_id"]},
+        {"$set": {"status": "accepted", "accepted_at": datetime.utcnow()}}
+    )
+    
+    token = create_access_token({"sub": str(result.inserted_id)})
+    user_response = await get_user_response(user_dict)
+    return TokenResponse(access_token=token, user=user_response)
+
+@api_router.get("/invitations/check/{invite_code}")
+async def check_invitation(invite_code: str):
+    """Check if invitation is valid (public endpoint for join page)"""
+    invitation = await db.invitations.find_one({
+        "invite_code": invite_code,
+        "status": "pending"
+    })
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Invalid or expired invitation")
+    
+    company = await db.companies.find_one({"_id": ObjectId(invitation["company_id"])})
+    return {
+        "valid": True,
+        "email": invitation["email"],
+        "name": invitation["name"],
+        "company_name": company["name"] if company else "Unknown",
+        "position": invitation.get("position", "Employee")
+    }
+
+# ==================== COMPANY ENDPOINTS ====================
+
+@api_router.post("/companies", response_model=CompanyResponse)
+async def create_company(company: CompanyCreate, current_user=Depends(get_current_user)):
+    """Create a new company (admin only, one company per admin)"""
+    if current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="You already have a company")
+    
+    company_dict = {
+        "name": company.name,
+        "industry": company.industry,
+        "logo": company.logo,
+        "admin_id": str(current_user["_id"]),
+        "created_at": datetime.utcnow()
+    }
+    result = await db.companies.insert_one(company_dict)
+    
+    # Update user with company_id
+    await db.users.update_one(
+        {"_id": current_user["_id"]},
+        {"$set": {"company_id": str(result.inserted_id)}}
+    )
+    
+    return CompanyResponse(
+        id=str(result.inserted_id),
+        name=company_dict["name"],
+        industry=company_dict["industry"],
+        logo=company_dict["logo"],
+        admin_id=company_dict["admin_id"],
+        created_at=company_dict["created_at"],
+        employee_count=0
     )
 
-# ==================== EMPLOYEE ENDPOINTS ====================
+@api_router.get("/companies/me", response_model=CompanyResponse)
+async def get_my_company(current_user=Depends(get_current_user)):
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=404, detail="No company found")
+    
+    company = await db.companies.find_one({"_id": ObjectId(current_user["company_id"])})
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    
+    employee_count = await db.users.count_documents({"company_id": str(company["_id"])})
+    
+    return CompanyResponse(
+        id=str(company["_id"]),
+        name=company["name"],
+        industry=company.get("industry"),
+        logo=company.get("logo"),
+        admin_id=company["admin_id"],
+        created_at=company["created_at"],
+        employee_count=employee_count
+    )
 
-@api_router.post("/employees", response_model=EmployeeResponse)
-async def create_employee(employee: EmployeeCreate, current_user = Depends(get_current_user)):
-    employee_dict = {
-        "name": employee.name,
-        "email": employee.email,
-        "phone": employee.phone,
-        "position": employee.position,
-        "hourly_rate": employee.hourly_rate,
+@api_router.put("/companies/me", response_model=CompanyResponse)
+async def update_my_company(update_data: CompanyCreate, current_user=Depends(get_current_user)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can update company")
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=404, detail="No company found")
+    
+    update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+    await db.companies.update_one(
+        {"_id": ObjectId(current_user["company_id"])},
+        {"$set": update_dict}
+    )
+    
+    company = await db.companies.find_one({"_id": ObjectId(current_user["company_id"])})
+    employee_count = await db.users.count_documents({"company_id": str(company["_id"])})
+    
+    return CompanyResponse(
+        id=str(company["_id"]),
+        name=company["name"],
+        industry=company.get("industry"),
+        logo=company.get("logo"),
+        admin_id=company["admin_id"],
+        created_at=company["created_at"],
+        employee_count=employee_count
+    )
+
+# ==================== INVITATION MANAGEMENT (Admin) ====================
+
+@api_router.post("/invitations", response_model=InvitationResponse)
+async def create_invitation(invitation: InvitationCreate, current_user=Depends(get_current_user)):
+    """Create invitation to join company (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can send invitations")
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Create a company first")
+    
+    # Check if already invited or registered
+    existing_user = await db.users.find_one({"email": invitation.email})
+    if existing_user:
+        raise HTTPException(status_code=400, detail="User already registered")
+    
+    existing_invite = await db.invitations.find_one({
+        "email": invitation.email,
+        "company_id": current_user["company_id"],
+        "status": "pending"
+    })
+    if existing_invite:
+        raise HTTPException(status_code=400, detail="Invitation already sent")
+    
+    company = await db.companies.find_one({"_id": ObjectId(current_user["company_id"])})
+    
+    invite_dict = {
+        "email": invitation.email,
+        "name": invitation.name,
+        "position": invitation.position or "Employee",
+        "company_id": current_user["company_id"],
+        "company_name": company["name"],
+        "invite_code": secrets.token_urlsafe(32),
+        "status": "pending",
         "created_at": datetime.utcnow(),
-        "is_active": True,
         "created_by": str(current_user["_id"])
     }
-    result = await db.employees.insert_one(employee_dict)
-    employee_dict["_id"] = result.inserted_id
-    return EmployeeResponse(
+    result = await db.invitations.insert_one(invite_dict)
+    
+    return InvitationResponse(
         id=str(result.inserted_id),
-        name=employee_dict["name"],
-        email=employee_dict["email"],
-        phone=employee_dict["phone"],
-        position=employee_dict["position"],
-        hourly_rate=employee_dict["hourly_rate"],
-        created_at=employee_dict["created_at"],
-        is_active=employee_dict["is_active"]
+        email=invite_dict["email"],
+        name=invite_dict["name"],
+        position=invite_dict["position"],
+        company_id=invite_dict["company_id"],
+        company_name=invite_dict["company_name"],
+        invite_code=invite_dict["invite_code"],
+        status=invite_dict["status"],
+        created_at=invite_dict["created_at"]
     )
 
-@api_router.get("/employees", response_model=List[EmployeeResponse])
-async def get_employees(current_user = Depends(get_current_user)):
-    employees = await db.employees.find({"is_active": True}).to_list(1000)
+@api_router.get("/invitations", response_model=List[InvitationResponse])
+async def get_invitations(current_user=Depends(get_current_user)):
+    """Get all invitations for company (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can view invitations")
+    if not current_user.get("company_id"):
+        return []
+    
+    invitations = await db.invitations.find({
+        "company_id": current_user["company_id"]
+    }).sort("created_at", -1).to_list(100)
+    
     return [
-        EmployeeResponse(
-            id=str(emp["_id"]),
-            name=emp["name"],
-            email=emp.get("email"),
-            phone=emp.get("phone"),
-            position=emp["position"],
-            hourly_rate=emp.get("hourly_rate", 0),
-            created_at=emp["created_at"],
-            is_active=emp["is_active"]
-        ) for emp in employees
+        InvitationResponse(
+            id=str(inv["_id"]),
+            email=inv["email"],
+            name=inv["name"],
+            position=inv.get("position", "Employee"),
+            company_id=inv["company_id"],
+            company_name=inv["company_name"],
+            invite_code=inv["invite_code"],
+            status=inv["status"],
+            created_at=inv["created_at"]
+        ) for inv in invitations
     ]
 
-@api_router.get("/employees/{employee_id}", response_model=EmployeeResponse)
-async def get_employee(employee_id: str, current_user = Depends(get_current_user)):
-    employee = await db.employees.find_one({"_id": ObjectId(employee_id)})
-    if not employee:
-        raise HTTPException(status_code=404, detail="Employee not found")
-    return EmployeeResponse(
-        id=str(employee["_id"]),
-        name=employee["name"],
-        email=employee.get("email"),
-        phone=employee.get("phone"),
-        position=employee["position"],
-        hourly_rate=employee.get("hourly_rate", 0),
-        created_at=employee["created_at"],
-        is_active=employee["is_active"]
+@api_router.delete("/invitations/{invitation_id}")
+async def delete_invitation(invitation_id: str, current_user=Depends(get_current_user)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can delete invitations")
+    
+    result = await db.invitations.delete_one({
+        "_id": ObjectId(invitation_id),
+        "company_id": current_user["company_id"]
+    })
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    return {"message": "Invitation deleted"}
+
+# ==================== TEAM/EMPLOYEES ENDPOINTS ====================
+
+@api_router.get("/team", response_model=List[UserResponse])
+async def get_team_members(current_user=Depends(get_current_user)):
+    """Get all team members in company"""
+    if not current_user.get("company_id"):
+        return []
+    
+    users = await db.users.find({"company_id": current_user["company_id"]}).to_list(100)
+    return [await get_user_response(u) for u in users]
+
+@api_router.get("/team/{user_id}", response_model=UserResponse)
+async def get_team_member(user_id: str, current_user=Depends(get_current_user)):
+    """Get specific team member"""
+    user = await db.users.find_one({
+        "_id": ObjectId(user_id),
+        "company_id": current_user.get("company_id")
+    })
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return await get_user_response(user)
+
+@api_router.put("/team/{user_id}", response_model=UserResponse)
+async def update_team_member(user_id: str, update_data: UserUpdate, current_user=Depends(get_current_user)):
+    """Update team member (admin only, or self)"""
+    is_self = str(current_user["_id"]) == user_id
+    is_admin = current_user.get("role") == "admin"
+    
+    if not is_self and not is_admin:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    user = await db.users.find_one({
+        "_id": ObjectId(user_id),
+        "company_id": current_user.get("company_id")
+    })
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
+    if update_dict:
+        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_dict})
+    
+    updated = await db.users.find_one({"_id": ObjectId(user_id)})
+    return await get_user_response(updated)
+
+@api_router.delete("/team/{user_id}")
+async def remove_team_member(user_id: str, current_user=Depends(get_current_user)):
+    """Remove team member from company (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can remove members")
+    if str(current_user["_id"]) == user_id:
+        raise HTTPException(status_code=400, detail="Cannot remove yourself")
+    
+    result = await db.users.delete_one({
+        "_id": ObjectId(user_id),
+        "company_id": current_user.get("company_id")
+    })
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"message": "User removed from company"}
+
+# ==================== COMPANY CARS ENDPOINTS ====================
+
+@api_router.post("/cars", response_model=CarResponse)
+async def create_car(car: CarCreate, current_user=Depends(get_current_user)):
+    """Add company car (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can add cars")
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Create a company first")
+    
+    assigned_to_name = None
+    if car.assigned_to:
+        assignee = await db.users.find_one({"_id": ObjectId(car.assigned_to)})
+        if assignee:
+            assigned_to_name = assignee["name"]
+            # Update user's assigned car
+            await db.users.update_one(
+                {"_id": ObjectId(car.assigned_to)},
+                {"$set": {"assigned_car_id": None}}  # Will update after car creation
+            )
+    
+    car_dict = {
+        "company_id": current_user["company_id"],
+        "name": car.name,
+        "plate_number": car.plate_number,
+        "assigned_to": car.assigned_to,
+        "created_at": datetime.utcnow()
+    }
+    result = await db.cars.insert_one(car_dict)
+    
+    # Update user's assigned car
+    if car.assigned_to:
+        await db.users.update_one(
+            {"_id": ObjectId(car.assigned_to)},
+            {"$set": {"assigned_car_id": str(result.inserted_id)}}
+        )
+    
+    return CarResponse(
+        id=str(result.inserted_id),
+        company_id=car_dict["company_id"],
+        name=car_dict["name"],
+        plate_number=car_dict["plate_number"],
+        assigned_to=car_dict["assigned_to"],
+        assigned_to_name=assigned_to_name,
+        created_at=car_dict["created_at"]
     )
 
-@api_router.put("/employees/{employee_id}", response_model=EmployeeResponse)
-async def update_employee(employee_id: str, employee: EmployeeUpdate, current_user = Depends(get_current_user)):
-    update_data = {k: v for k, v in employee.dict().items() if v is not None}
-    if not update_data:
-        raise HTTPException(status_code=400, detail="No data to update")
+@api_router.get("/cars", response_model=List[CarResponse])
+async def get_cars(current_user=Depends(get_current_user)):
+    """Get all company cars"""
+    if not current_user.get("company_id"):
+        return []
     
-    result = await db.employees.update_one(
-        {"_id": ObjectId(employee_id)},
-        {"$set": update_data}
-    )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Employee not found")
+    cars = await db.cars.find({"company_id": current_user["company_id"]}).to_list(100)
+    result = []
+    for car in cars:
+        assigned_to_name = None
+        if car.get("assigned_to"):
+            assignee = await db.users.find_one({"_id": ObjectId(car["assigned_to"])})
+            if assignee:
+                assigned_to_name = assignee["name"]
+        result.append(CarResponse(
+            id=str(car["_id"]),
+            company_id=car["company_id"],
+            name=car["name"],
+            plate_number=car["plate_number"],
+            assigned_to=car.get("assigned_to"),
+            assigned_to_name=assigned_to_name,
+            created_at=car["created_at"]
+        ))
+    return result
+
+@api_router.put("/cars/{car_id}", response_model=CarResponse)
+async def update_car(car_id: str, car: CarUpdate, current_user=Depends(get_current_user)):
+    """Update company car (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can update cars")
     
-    updated = await db.employees.find_one({"_id": ObjectId(employee_id)})
-    return EmployeeResponse(
+    existing_car = await db.cars.find_one({
+        "_id": ObjectId(car_id),
+        "company_id": current_user.get("company_id")
+    })
+    if not existing_car:
+        raise HTTPException(status_code=404, detail="Car not found")
+    
+    update_dict = {k: v for k, v in car.dict().items() if v is not None}
+    
+    # Handle car assignment change
+    if "assigned_to" in update_dict:
+        # Remove from previous assignee
+        if existing_car.get("assigned_to"):
+            await db.users.update_one(
+                {"_id": ObjectId(existing_car["assigned_to"])},
+                {"$set": {"assigned_car_id": None}}
+            )
+        # Assign to new user
+        if update_dict["assigned_to"]:
+            await db.users.update_one(
+                {"_id": ObjectId(update_dict["assigned_to"])},
+                {"$set": {"assigned_car_id": car_id}}
+            )
+    
+    if update_dict:
+        await db.cars.update_one({"_id": ObjectId(car_id)}, {"$set": update_dict})
+    
+    updated = await db.cars.find_one({"_id": ObjectId(car_id)})
+    assigned_to_name = None
+    if updated.get("assigned_to"):
+        assignee = await db.users.find_one({"_id": ObjectId(updated["assigned_to"])})
+        if assignee:
+            assigned_to_name = assignee["name"]
+    
+    return CarResponse(
         id=str(updated["_id"]),
+        company_id=updated["company_id"],
         name=updated["name"],
-        email=updated.get("email"),
-        phone=updated.get("phone"),
-        position=updated["position"],
-        hourly_rate=updated.get("hourly_rate", 0),
-        created_at=updated["created_at"],
-        is_active=updated["is_active"]
+        plate_number=updated["plate_number"],
+        assigned_to=updated.get("assigned_to"),
+        assigned_to_name=assigned_to_name,
+        created_at=updated["created_at"]
     )
 
-@api_router.delete("/employees/{employee_id}")
-async def delete_employee(employee_id: str, current_user = Depends(get_current_user)):
-    result = await db.employees.update_one(
-        {"_id": ObjectId(employee_id)},
-        {"$set": {"is_active": False}}
-    )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Employee not found")
-    return {"message": "Employee deleted successfully"}
+@api_router.delete("/cars/{car_id}")
+async def delete_car(car_id: str, current_user=Depends(get_current_user)):
+    """Delete company car (admin only)"""
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admins can delete cars")
+    
+    car = await db.cars.find_one({
+        "_id": ObjectId(car_id),
+        "company_id": current_user.get("company_id")
+    })
+    if not car:
+        raise HTTPException(status_code=404, detail="Car not found")
+    
+    # Remove from assignee
+    if car.get("assigned_to"):
+        await db.users.update_one(
+            {"_id": ObjectId(car["assigned_to"])},
+            {"$set": {"assigned_car_id": None}}
+        )
+    
+    await db.cars.delete_one({"_id": ObjectId(car_id)})
+    return {"message": "Car deleted"}
 
 # ==================== TIME ENTRY ENDPOINTS ====================
 
 @api_router.post("/time-entries/clock-in", response_model=TimeEntryResponse)
-async def clock_in(entry: TimeEntryCreate, current_user = Depends(get_current_user)):
-    # Check if employee exists
-    employee = await db.employees.find_one({"_id": ObjectId(entry.employee_id)})
-    if not employee:
-        raise HTTPException(status_code=404, detail="Employee not found")
+async def clock_in(entry: TimeEntryCreate, current_user=Depends(get_current_user)):
+    """Clock in (for self)"""
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Not part of a company")
     
     # Check for existing open entry
     open_entry = await db.time_entries.find_one({
-        "employee_id": entry.employee_id,
+        "user_id": str(current_user["_id"]),
         "clock_out": None
     })
     if open_entry:
-        raise HTTPException(status_code=400, detail="Employee already clocked in")
+        raise HTTPException(status_code=400, detail="Already clocked in")
     
     entry_dict = {
-        "employee_id": entry.employee_id,
-        "employee_name": employee["name"],
+        "user_id": str(current_user["_id"]),
+        "user_name": current_user["name"],
+        "company_id": current_user["company_id"],
         "clock_in": datetime.utcnow(),
         "clock_out": None,
         "work_location": entry.work_location,
@@ -353,12 +782,12 @@ async def clock_in(entry: TimeEntryCreate, current_user = Depends(get_current_us
         "hours_worked": None
     }
     result = await db.time_entries.insert_one(entry_dict)
-    entry_dict["_id"] = result.inserted_id
     
     return TimeEntryResponse(
         id=str(result.inserted_id),
-        employee_id=entry_dict["employee_id"],
-        employee_name=entry_dict["employee_name"],
+        user_id=entry_dict["user_id"],
+        user_name=entry_dict["user_name"],
+        company_id=entry_dict["company_id"],
         clock_in=entry_dict["clock_in"],
         clock_out=entry_dict["clock_out"],
         work_location=entry_dict["work_location"],
@@ -367,8 +796,12 @@ async def clock_in(entry: TimeEntryCreate, current_user = Depends(get_current_us
     )
 
 @api_router.post("/time-entries/{entry_id}/clock-out", response_model=TimeEntryResponse)
-async def clock_out(entry_id: str, clock_out_data: TimeEntryClockOut, current_user = Depends(get_current_user)):
-    entry = await db.time_entries.find_one({"_id": ObjectId(entry_id)})
+async def clock_out(entry_id: str, data: TimeEntryClockOut, current_user=Depends(get_current_user)):
+    """Clock out"""
+    entry = await db.time_entries.find_one({
+        "_id": ObjectId(entry_id),
+        "user_id": str(current_user["_id"])
+    })
     if not entry:
         raise HTTPException(status_code=404, detail="Time entry not found")
     if entry["clock_out"] is not None:
@@ -381,19 +814,17 @@ async def clock_out(entry_id: str, clock_out_data: TimeEntryClockOut, current_us
         "clock_out": clock_out_time,
         "hours_worked": round(hours_worked, 2)
     }
-    if clock_out_data.notes:
-        update_data["notes"] = clock_out_data.notes
+    if data.notes:
+        update_data["notes"] = data.notes
     
-    await db.time_entries.update_one(
-        {"_id": ObjectId(entry_id)},
-        {"$set": update_data}
-    )
+    await db.time_entries.update_one({"_id": ObjectId(entry_id)}, {"$set": update_data})
     
     updated = await db.time_entries.find_one({"_id": ObjectId(entry_id)})
     return TimeEntryResponse(
         id=str(updated["_id"]),
-        employee_id=updated["employee_id"],
-        employee_name=updated["employee_name"],
+        user_id=updated["user_id"],
+        user_name=updated["user_name"],
+        company_id=updated["company_id"],
         clock_in=updated["clock_in"],
         clock_out=updated["clock_out"],
         work_location=updated["work_location"],
@@ -403,14 +834,23 @@ async def clock_out(entry_id: str, clock_out_data: TimeEntryClockOut, current_us
 
 @api_router.get("/time-entries", response_model=List[TimeEntryResponse])
 async def get_time_entries(
-    employee_id: Optional[str] = None,
+    user_id: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    current_user = Depends(get_current_user)
+    current_user=Depends(get_current_user)
 ):
-    query = {}
-    if employee_id:
-        query["employee_id"] = employee_id
+    """Get time entries (admins see all, employees see own)"""
+    if not current_user.get("company_id"):
+        return []
+    
+    query = {"company_id": current_user["company_id"]}
+    
+    # Employees can only see their own entries
+    if current_user.get("role") != "admin":
+        query["user_id"] = str(current_user["_id"])
+    elif user_id:
+        query["user_id"] = user_id
+    
     if start_date:
         query["clock_in"] = {"$gte": datetime.fromisoformat(start_date)}
     if end_date:
@@ -423,8 +863,9 @@ async def get_time_entries(
     return [
         TimeEntryResponse(
             id=str(e["_id"]),
-            employee_id=e["employee_id"],
-            employee_name=e["employee_name"],
+            user_id=e["user_id"],
+            user_name=e["user_name"],
+            company_id=e["company_id"],
             clock_in=e["clock_in"],
             clock_out=e.get("clock_out"),
             work_location=e["work_location"],
@@ -434,13 +875,24 @@ async def get_time_entries(
     ]
 
 @api_router.get("/time-entries/active", response_model=List[TimeEntryResponse])
-async def get_active_entries(current_user = Depends(get_current_user)):
-    entries = await db.time_entries.find({"clock_out": None}).to_list(1000)
+async def get_active_entries(current_user=Depends(get_current_user)):
+    """Get currently clocked-in entries"""
+    if not current_user.get("company_id"):
+        return []
+    
+    query = {"company_id": current_user["company_id"], "clock_out": None}
+    
+    # Employees only see own
+    if current_user.get("role") != "admin":
+        query["user_id"] = str(current_user["_id"])
+    
+    entries = await db.time_entries.find(query).to_list(100)
     return [
         TimeEntryResponse(
             id=str(e["_id"]),
-            employee_id=e["employee_id"],
-            employee_name=e["employee_name"],
+            user_id=e["user_id"],
+            user_name=e["user_name"],
+            company_id=e["company_id"],
             clock_in=e["clock_in"],
             clock_out=e.get("clock_out"),
             work_location=e["work_location"],
@@ -449,21 +901,52 @@ async def get_active_entries(current_user = Depends(get_current_user)):
         ) for e in entries
     ]
 
+@api_router.get("/time-entries/my-active")
+async def get_my_active_entry(current_user=Depends(get_current_user)):
+    """Get current user's active clock-in"""
+    entry = await db.time_entries.find_one({
+        "user_id": str(current_user["_id"]),
+        "clock_out": None
+    })
+    if not entry:
+        return None
+    return TimeEntryResponse(
+        id=str(entry["_id"]),
+        user_id=entry["user_id"],
+        user_name=entry["user_name"],
+        company_id=entry["company_id"],
+        clock_in=entry["clock_in"],
+        clock_out=entry.get("clock_out"),
+        work_location=entry["work_location"],
+        notes=entry.get("notes"),
+        hours_worked=entry.get("hours_worked")
+    )
+
 # ==================== SCHEDULE ENDPOINTS ====================
 
 @api_router.post("/schedules", response_model=ScheduleResponse)
-async def create_schedule(schedule: ScheduleCreate, current_user = Depends(get_current_user)):
-    employee = await db.employees.find_one({"_id": ObjectId(schedule.employee_id)})
-    if not employee:
-        raise HTTPException(status_code=404, detail="Employee not found")
+async def create_schedule(schedule: ScheduleCreate, current_user=Depends(get_current_user)):
+    """Create/update schedule (admin can set for anyone, employee for self)"""
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Not part of a company")
+    
+    # Check authorization
+    is_admin = current_user.get("role") == "admin"
+    is_self = schedule.user_id == str(current_user["_id"])
+    if not is_admin and not is_self:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    user = await db.users.find_one({"_id": ObjectId(schedule.user_id)})
+    if not user or user.get("company_id") != current_user["company_id"]:
+        raise HTTPException(status_code=404, detail="User not found")
     
     # Check for existing schedule
     existing = await db.schedules.find_one({
-        "employee_id": schedule.employee_id,
-        "date": schedule.date
+        "user_id": schedule.user_id,
+        "date": schedule.date,
+        "company_id": current_user["company_id"]
     })
     if existing:
-        # Update existing schedule
         await db.schedules.update_one(
             {"_id": existing["_id"]},
             {"$set": {
@@ -475,8 +958,9 @@ async def create_schedule(schedule: ScheduleCreate, current_user = Depends(get_c
         updated = await db.schedules.find_one({"_id": existing["_id"]})
         return ScheduleResponse(
             id=str(updated["_id"]),
-            employee_id=updated["employee_id"],
-            employee_name=updated["employee_name"],
+            user_id=updated["user_id"],
+            user_name=updated["user_name"],
+            company_id=updated["company_id"],
             date=updated["date"],
             status=updated["status"],
             work_location=updated.get("work_location"),
@@ -484,20 +968,21 @@ async def create_schedule(schedule: ScheduleCreate, current_user = Depends(get_c
         )
     
     schedule_dict = {
-        "employee_id": schedule.employee_id,
-        "employee_name": employee["name"],
+        "user_id": schedule.user_id,
+        "user_name": user["name"],
+        "company_id": current_user["company_id"],
         "date": schedule.date,
         "status": schedule.status,
         "work_location": schedule.work_location,
         "notes": schedule.notes
     }
     result = await db.schedules.insert_one(schedule_dict)
-    schedule_dict["_id"] = result.inserted_id
     
     return ScheduleResponse(
         id=str(result.inserted_id),
-        employee_id=schedule_dict["employee_id"],
-        employee_name=schedule_dict["employee_name"],
+        user_id=schedule_dict["user_id"],
+        user_name=schedule_dict["user_name"],
+        company_id=schedule_dict["company_id"],
         date=schedule_dict["date"],
         status=schedule_dict["status"],
         work_location=schedule_dict.get("work_location"),
@@ -509,14 +994,21 @@ async def get_schedules(
     date: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    employee_id: Optional[str] = None,
-    current_user = Depends(get_current_user)
+    user_id: Optional[str] = None,
+    current_user=Depends(get_current_user)
 ):
-    query = {}
+    """Get schedules"""
+    if not current_user.get("company_id"):
+        return []
+    
+    query = {"company_id": current_user["company_id"]}
+    
+    # Employees only see team schedules or their own based on context
+    if user_id:
+        query["user_id"] = user_id
+    
     if date:
         query["date"] = date
-    if employee_id:
-        query["employee_id"] = employee_id
     if start_date and end_date:
         query["date"] = {"$gte": start_date, "$lte": end_date}
     
@@ -524,8 +1016,9 @@ async def get_schedules(
     return [
         ScheduleResponse(
             id=str(s["_id"]),
-            employee_id=s["employee_id"],
-            employee_name=s["employee_name"],
+            user_id=s["user_id"],
+            user_name=s["user_name"],
+            company_id=s["company_id"],
             date=s["date"],
             status=s["status"],
             work_location=s.get("work_location"),
@@ -534,38 +1027,46 @@ async def get_schedules(
     ]
 
 @api_router.delete("/schedules/{schedule_id}")
-async def delete_schedule(schedule_id: str, current_user = Depends(get_current_user)):
-    result = await db.schedules.delete_one({"_id": ObjectId(schedule_id)})
-    if result.deleted_count == 0:
+async def delete_schedule(schedule_id: str, current_user=Depends(get_current_user)):
+    schedule = await db.schedules.find_one({"_id": ObjectId(schedule_id)})
+    if not schedule:
         raise HTTPException(status_code=404, detail="Schedule not found")
-    return {"message": "Schedule deleted successfully"}
+    
+    is_admin = current_user.get("role") == "admin"
+    is_own = schedule["user_id"] == str(current_user["_id"])
+    if not is_admin and not is_own:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    await db.schedules.delete_one({"_id": ObjectId(schedule_id)})
+    return {"message": "Schedule deleted"}
 
 # ==================== MATERIAL ENDPOINTS ====================
 
 @api_router.post("/materials", response_model=MaterialResponse)
-async def create_material(material: MaterialCreate, current_user = Depends(get_current_user)):
-    employee = await db.employees.find_one({"_id": ObjectId(material.employee_id)})
-    if not employee:
-        raise HTTPException(status_code=404, detail="Employee not found")
+async def create_material(material: MaterialCreate, current_user=Depends(get_current_user)):
+    """Log material usage (for self)"""
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Not part of a company")
     
     material_dict = {
-        "employee_id": material.employee_id,
-        "employee_name": employee["name"],
+        "user_id": str(current_user["_id"]),
+        "user_name": current_user["name"],
+        "company_id": current_user["company_id"],
         "material_name": material.material_name,
         "quantity": material.quantity,
         "unit": material.unit,
-        "date_used": material.date_used or datetime.utcnow().strftime("%Y-%m-%d"),
+        "date_used": datetime.utcnow().strftime("%Y-%m-%d"),
         "project_location": material.project_location,
         "notes": material.notes,
         "created_at": datetime.utcnow()
     }
     result = await db.materials.insert_one(material_dict)
-    material_dict["_id"] = result.inserted_id
     
     return MaterialResponse(
         id=str(result.inserted_id),
-        employee_id=material_dict["employee_id"],
-        employee_name=material_dict["employee_name"],
+        user_id=material_dict["user_id"],
+        user_name=material_dict["user_name"],
+        company_id=material_dict["company_id"],
         material_name=material_dict["material_name"],
         quantity=material_dict["quantity"],
         unit=material_dict["unit"],
@@ -577,14 +1078,22 @@ async def create_material(material: MaterialCreate, current_user = Depends(get_c
 
 @api_router.get("/materials", response_model=List[MaterialResponse])
 async def get_materials(
-    employee_id: Optional[str] = None,
+    user_id: Optional[str] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
-    current_user = Depends(get_current_user)
+    current_user=Depends(get_current_user)
 ):
-    query = {}
-    if employee_id:
-        query["employee_id"] = employee_id
+    """Get materials (admins see all, employees see own)"""
+    if not current_user.get("company_id"):
+        return []
+    
+    query = {"company_id": current_user["company_id"]}
+    
+    if current_user.get("role") != "admin":
+        query["user_id"] = str(current_user["_id"])
+    elif user_id:
+        query["user_id"] = user_id
+    
     if start_date and end_date:
         query["date_used"] = {"$gte": start_date, "$lte": end_date}
     
@@ -592,8 +1101,9 @@ async def get_materials(
     return [
         MaterialResponse(
             id=str(m["_id"]),
-            employee_id=m["employee_id"],
-            employee_name=m["employee_name"],
+            user_id=m["user_id"],
+            user_name=m["user_name"],
+            company_id=m["company_id"],
             material_name=m["material_name"],
             quantity=m["quantity"],
             unit=m["unit"],
@@ -605,11 +1115,92 @@ async def get_materials(
     ]
 
 @api_router.delete("/materials/{material_id}")
-async def delete_material(material_id: str, current_user = Depends(get_current_user)):
-    result = await db.materials.delete_one({"_id": ObjectId(material_id)})
-    if result.deleted_count == 0:
+async def delete_material(material_id: str, current_user=Depends(get_current_user)):
+    material = await db.materials.find_one({"_id": ObjectId(material_id)})
+    if not material:
         raise HTTPException(status_code=404, detail="Material not found")
-    return {"message": "Material deleted successfully"}
+    
+    is_admin = current_user.get("role") == "admin"
+    is_own = material["user_id"] == str(current_user["_id"])
+    if not is_admin and not is_own:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    await db.materials.delete_one({"_id": ObjectId(material_id)})
+    return {"message": "Material deleted"}
+
+# ==================== WORK PHOTOS ENDPOINTS ====================
+
+@api_router.post("/photos", response_model=WorkPhotoResponse)
+async def create_photo(photo: WorkPhotoCreate, current_user=Depends(get_current_user)):
+    """Upload work photo (for self)"""
+    if not current_user.get("company_id"):
+        raise HTTPException(status_code=400, detail="Not part of a company")
+    
+    photo_dict = {
+        "user_id": str(current_user["_id"]),
+        "user_name": current_user["name"],
+        "company_id": current_user["company_id"],
+        "photo": photo.photo,
+        "description": photo.description,
+        "project_location": photo.project_location,
+        "created_at": datetime.utcnow()
+    }
+    result = await db.work_photos.insert_one(photo_dict)
+    
+    return WorkPhotoResponse(
+        id=str(result.inserted_id),
+        user_id=photo_dict["user_id"],
+        user_name=photo_dict["user_name"],
+        company_id=photo_dict["company_id"],
+        photo=photo_dict["photo"],
+        description=photo_dict.get("description"),
+        project_location=photo_dict.get("project_location"),
+        created_at=photo_dict["created_at"]
+    )
+
+@api_router.get("/photos", response_model=List[WorkPhotoResponse])
+async def get_photos(
+    user_id: Optional[str] = None,
+    current_user=Depends(get_current_user)
+):
+    """Get work photos (admins see all, employees see own)"""
+    if not current_user.get("company_id"):
+        return []
+    
+    query = {"company_id": current_user["company_id"]}
+    
+    if current_user.get("role") != "admin":
+        query["user_id"] = str(current_user["_id"])
+    elif user_id:
+        query["user_id"] = user_id
+    
+    photos = await db.work_photos.find(query).sort("created_at", -1).to_list(100)
+    return [
+        WorkPhotoResponse(
+            id=str(p["_id"]),
+            user_id=p["user_id"],
+            user_name=p["user_name"],
+            company_id=p["company_id"],
+            photo=p["photo"],
+            description=p.get("description"),
+            project_location=p.get("project_location"),
+            created_at=p["created_at"]
+        ) for p in photos
+    ]
+
+@api_router.delete("/photos/{photo_id}")
+async def delete_photo(photo_id: str, current_user=Depends(get_current_user)):
+    photo = await db.work_photos.find_one({"_id": ObjectId(photo_id)})
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    
+    is_admin = current_user.get("role") == "admin"
+    is_own = photo["user_id"] == str(current_user["_id"])
+    if not is_admin and not is_own:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    await db.work_photos.delete_one({"_id": ObjectId(photo_id)})
+    return {"message": "Photo deleted"}
 
 # ==================== REPORTS ENDPOINTS ====================
 
@@ -617,36 +1208,42 @@ async def delete_material(material_id: str, current_user = Depends(get_current_u
 async def get_hours_report(
     start_date: str,
     end_date: str,
-    employee_id: Optional[str] = None,
-    current_user = Depends(get_current_user)
+    user_id: Optional[str] = None,
+    current_user=Depends(get_current_user)
 ):
+    if not current_user.get("company_id"):
+        return []
+    
     query = {
+        "company_id": current_user["company_id"],
         "clock_in": {
             "$gte": datetime.fromisoformat(start_date),
             "$lte": datetime.fromisoformat(end_date) + timedelta(days=1)
         }
     }
-    if employee_id:
-        query["employee_id"] = employee_id
+    
+    if current_user.get("role") != "admin":
+        query["user_id"] = str(current_user["_id"])
+    elif user_id:
+        query["user_id"] = user_id
     
     entries = await db.time_entries.find(query).to_list(1000)
     
-    # Group by employee
     reports = {}
     for entry in entries:
-        emp_id = entry["employee_id"]
-        if emp_id not in reports:
-            reports[emp_id] = {
-                "employee_id": emp_id,
-                "employee_name": entry["employee_name"],
+        uid = entry["user_id"]
+        if uid not in reports:
+            reports[uid] = {
+                "user_id": uid,
+                "user_name": entry["user_name"],
                 "total_hours": 0,
                 "total_days_worked": set(),
                 "entries": []
             }
         if entry.get("hours_worked"):
-            reports[emp_id]["total_hours"] += entry["hours_worked"]
-        reports[emp_id]["total_days_worked"].add(entry["clock_in"].strftime("%Y-%m-%d"))
-        reports[emp_id]["entries"].append({
+            reports[uid]["total_hours"] += entry["hours_worked"]
+        reports[uid]["total_days_worked"].add(entry["clock_in"].strftime("%Y-%m-%d"))
+        reports[uid]["entries"].append({
             "date": entry["clock_in"].strftime("%Y-%m-%d"),
             "clock_in": entry["clock_in"].isoformat(),
             "clock_out": entry["clock_out"].isoformat() if entry.get("clock_out") else None,
@@ -654,34 +1251,39 @@ async def get_hours_report(
             "work_location": entry["work_location"]
         })
     
-    result = []
-    for emp_id, data in reports.items():
-        result.append({
-            "employee_id": data["employee_id"],
-            "employee_name": data["employee_name"],
+    return [
+        {
+            "user_id": data["user_id"],
+            "user_name": data["user_name"],
             "total_hours": round(data["total_hours"], 2),
             "total_days_worked": len(data["total_days_worked"]),
             "entries": data["entries"]
-        })
-    
-    return result
+        }
+        for data in reports.values()
+    ]
 
 @api_router.get("/reports/materials")
 async def get_materials_report(
     start_date: str,
     end_date: str,
-    employee_id: Optional[str] = None,
-    current_user = Depends(get_current_user)
+    user_id: Optional[str] = None,
+    current_user=Depends(get_current_user)
 ):
+    if not current_user.get("company_id"):
+        return {"materials": [], "details": []}
+    
     query = {
+        "company_id": current_user["company_id"],
         "date_used": {"$gte": start_date, "$lte": end_date}
     }
-    if employee_id:
-        query["employee_id"] = employee_id
+    
+    if current_user.get("role") != "admin":
+        query["user_id"] = str(current_user["_id"])
+    elif user_id:
+        query["user_id"] = user_id
     
     materials = await db.materials.find(query).to_list(1000)
     
-    # Group by material
     summary = {}
     for m in materials:
         key = f"{m['material_name']}_{m['unit']}"
@@ -699,7 +1301,7 @@ async def get_materials_report(
         "materials": list(summary.values()),
         "details": [
             {
-                "employee_name": m["employee_name"],
+                "user_name": m["user_name"],
                 "material_name": m["material_name"],
                 "quantity": m["quantity"],
                 "unit": m["unit"],
@@ -711,9 +1313,9 @@ async def get_materials_report(
 
 @api_router.get("/")
 async def root():
-    return {"message": "MGB Maler API", "status": "running"}
+    return {"message": "Multi-Company Employee Management API", "status": "running"}
 
-# Include the router
+# Include router
 app.include_router(api_router)
 
 app.add_middleware(
