@@ -261,11 +261,14 @@ metadata:
 
 test_plan:
   current_focus:
-    - "Full user flow testing"
-  stuck_tasks: []
+    - "Clock-in/Clock-out time entries"
+  stuck_tasks:
+    - "Clock-in/Clock-out time entries"
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
   - agent: "main"
     message: "MVP implemented with all features. Backend APIs tested with curl. Frontend screenshots show login, dashboard, and calendar working. Ready for user testing."
+  - agent: "testing"
+    message: "CRITICAL ISSUE FOUND: Clock-in/Clock-out system has hours calculation bug. Basic functionality works (clock-in, get active entry, clock-out, double clock-in prevention) but hours_worked always calculates as 0.0 for short durations due to rounding precision issue. Manual time entries work correctly. This affects core time tracking functionality and needs immediate fix. All other backend APIs tested successfully."
