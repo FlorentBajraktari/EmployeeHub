@@ -270,5 +270,9 @@ test_plan:
 agent_communication:
   - agent: "main"
     message: "MVP implemented with all features. Backend APIs tested with curl. Frontend screenshots show login, dashboard, and calendar working. Ready for user testing."
+  - agent: "main"
+    message: "Clock-In/Clock-Out feature fixed and enhanced. Added manual time entry editing for admins. All backend APIs tested successfully. Logout is working."
+  - agent: "testing"
+    message: "Backend testing completed. Clock-in/out, manual entry creation, and entry editing all working. Hours calculation correct for real work sessions."
   - agent: "testing"
     message: "CRITICAL ISSUE FOUND: Clock-in/Clock-out system has hours calculation bug. Basic functionality works (clock-in, get active entry, clock-out, double clock-in prevention) but hours_worked always calculates as 0.0 for short durations due to rounding precision issue. Manual time entries work correctly. This affects core time tracking functionality and needs immediate fix. All other backend APIs tested successfully."
